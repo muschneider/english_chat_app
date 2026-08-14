@@ -4,7 +4,7 @@
 [tools]
 node = "26"
 
-# Load local secrets (OPENCODE_API_KEY, DATABASE_URL) into every task.
+# Load local secrets (OPENROUTER_API_KEY, DATABASE_URL) into every task.
 # Copy .env.example -> .env.local first. This file is git-ignored.
 [env]
 _.file = ".env.local"

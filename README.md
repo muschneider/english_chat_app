@@ -71,36 +71,50 @@ Mais o que vem junto:
 
 - **Next.js 16** (App Router) + **React 19** + **TypeScript**
 - **Tailwind CSS v4**
-- **Vercel AI SDK v7** (`ai`, `@ai-sdk/anthropic`) para o LLM
-- **opencode Zen** como gateway do LLM → **Claude Sonnet 5**
+- **Vercel AI SDK v7** (`ai`, `@ai-sdk/openai-compatible`) para o LLM
+- **OpenRouter** como gateway do LLM → **`openai/gpt-5.6-luna`**
 - **Neon PostgreSQL 18** + **Drizzle ORM**
 - Deploy na **Vercel**
 
 ---
 
-## Por que `gpt-5.6-luna` (opencode Go)?
+## Por que `openai/gpt-5.6-luna` (OpenRouter)?
 
 O que o aluno sente não é a qualidade do modelo — é **quanto tempo a tela fica
-parada**. Então a escolha foi feita medindo os modelos do plano com os prompts
-reais do app, não por reputação.
+parada**. E são duas esperas, não uma: o primeiro caractere do Sam, e os
+painéis (a caixa de texto fica desabilitada até o turno ser persistido). Então a
+escolha foi feita medindo candidatos do OpenRouter com os prompts reais do app —
+aluno B1, 8 mensagens de histórico, ~7k tokens de entrada, com *assessment* e
+*pattern* pendentes — não por reputação nem por tabela de preço.
 
-| Modelo | Texto visível | JSON dos painéis |
-| --- | --- | --- |
-| `deepseek-v4-pro` | 39,5 s | — |
-| `deepseek-v4-flash` | 13,2 s | 31,9 s |
-| `grok-4.5` | 6,5 s | 19,2 s |
-| `minimax-m3` | 1,0 s | falha (e vaza `<think>` no chat) |
-| `glm-5.2` | 0,9 s | falha (JSON inválido) |
-| **`gpt-5.6-luna`** | **1,7–3,1 s** | **4,2–6,0 s** |
+| Modelo | 1º caractere | Painéis | JSON dos painéis | US$/turno |
+| --- | --- | --- | --- | --- |
+| `gemini-2.5-flash-lite` | 0,5 s | 2,5 s | parseia, mas **não reporta nenhuma correção** e imita o erro do aluno | 0,0008 |
+| `gemma-4-31b-it` | 0,6 s | 13–26 s | ok | 0,0010 |
+| `solar-pro4` | 0,8–2,3 s | 16,0 s | **falha 2 em 6** | 0,0003 |
+| `deepseek-v4-flash` | 1,1 s | 11,6 s | ok, mas uma chamada travou em 223 s | 0,0013 |
+| `mimo-v2.5` | não faz stream | 10,0 s | ok | 0,0012 |
+| `hy3-preview` | 3,7–5,0 s | 12,4 s | ok | 0,0006 |
+| `qwen3.7-flash` / `glm-4.7-flash` | — | — | resposta de chat **vazia** | — |
+| **`openai/gpt-5.6-luna`** | **0,9–1,2 s** | **8,1 s** | **12 de 12** | **0,0011** |
 
-Os modelos de raciocínio (`deepseek-v4-pro`) queimam milhares de tokens de
-*thinking* antes do primeiro caractere — péssimo para um chat. Os sub-segundo
-foram descartados por qualidade, não por velocidade: repetem literalmente os
-exemplos do prompt e vazam o bloco de raciocínio na mensagem visível.
+`gpt-5.6-luna` ganha nos dois eixos e ainda é o **modelo mais barato da sua
+faixa de inteligência no OpenRouter** (~US$ 0,90 por MTok combinado — nada
+acima dele custa menos). Os modelos realmente mais baratos quebram, cada um, algo
+de que o app depende: `solar-pro4` custa 4x menos mas perde um painel a cada
+três; `hy3-preview` custa metade mas demora 4x mais para o primeiro caractere; e
+`gemini-2.5-flash-lite` é rápido e barato enquanto silenciosamente não produz
+*nenhuma* correção — que é o app inteiro.
+
+O chat roda com `reasoning.effort: "low"`: cada token de *thinking* é um token
+que o aluno passa olhando o indicador de digitação. Medido, `low` chega ao
+primeiro caractere em 0,9–1,2 s, o padrão `medium` em 1,2–1,8 s e — contra a
+intuição — `none` em 4,7–7,2 s. A chamada dos painéis fica no orçamento padrão:
+é ela que quebra quando o modelo é apressado.
 
 > O modelo é fixo em `src/lib/ai/provider.ts` (`TEACHER_MODEL_ID`), com a tabela
 > de medições registrada ali. A chamada usa o endpoint OpenAI-compatível
-> `https://opencode.ai/zen/go/v1` com `OPENCODE_API_KEY`.
+> `https://openrouter.ai/api/v1` com `OPENROUTER_API_KEY`.
 
 ### Como a resposta chega rápido
 
@@ -147,7 +161,7 @@ aluno já leu na tela nunca é descartada.
 ## Pré-requisitos
 
 - [mise](https://mise.jdx.dev) (gerencia Node e as tasks)
-- Uma conta **opencode Zen** (variável `OPENCODE_API_KEY`)
+- Uma conta **OpenRouter** (variável `OPENROUTER_API_KEY`)
 - Um banco **Neon** (variável `DATABASE_URL`)
 
 O `mise.toml` já fixa o **Node 26**.
@@ -159,7 +173,7 @@ O `mise.toml` já fixa o **Node 26**.
 ```bash
 # 1) Crie o arquivo de segredos (NÃO vai para o git)
 cp .env.example .env.local
-# edite .env.local e preencha OPENCODE_API_KEY e DATABASE_URL
+# edite .env.local e preencha OPENROUTER_API_KEY e DATABASE_URL
 
 # 2) Instale dependências e crie as tabelas no Neon
 mise run setup        # = install + db:push
@@ -171,7 +185,7 @@ mise run dev          # http://localhost:3000
 ### Variáveis de ambiente (`.env.local`)
 
 ```env
-OPENCODE_API_KEY="sua-chave-opencode-go"
+OPENROUTER_API_KEY="sk-or-v1-..."
 DATABASE_URL="postgresql://...neon.tech/neondb?sslmode=require"
 
 # Para o fluxo "esqueci minha senha" (SMTP). Default é Gmail — veja abaixo.
@@ -285,7 +299,7 @@ O `mise.toml` carrega automaticamente o `.env.local` em todas as tasks.
 1. Suba o repositório no GitHub (os segredos ficam de fora — veja abaixo).
 2. Importe o projeto na Vercel (framework **Next.js** é detectado sozinho).
 3. Em **Settings → Environment Variables**, adicione:
-   - `OPENCODE_API_KEY`
+   - `OPENROUTER_API_KEY`
    - `DATABASE_URL` (a connection string do Neon)
    - `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD` (para o fluxo
      "esqueci minha senha" — defaults do Gmail; veja acima)
@@ -330,7 +344,7 @@ src/
                              # ForgotForm,ResetForm,ChangePasswordForm}...
   lib/
     ai/
-      provider.ts            # opencode Zen (Claude Sonnet 5)
+      provider.ts            # OpenRouter (openai/gpt-5.6-luna)
       schema.ts              # schemas Zod (turno, memoryUpdates, assessment)
       persona.ts             # QUEM é o tutor (Sam) — o único knob da voz dele
       prompt.ts              # system prompt + perfil/memória + estado do turno
@@ -425,10 +439,11 @@ Coisas que valem a pena e que **não** foram implementadas:
    com a tela parada. `streamObject` deixaria o texto do chat aparecer enquanto
    os painéis ainda estão sendo gerados — é de longe o maior ganho de UX
    disponível, mas mexe no `ChatApp`, na rota e no serviço.
-2. **Prompt caching (Anthropic).** O system prompt é grande e ~90% estático em
-   todo turno. Cachear a parte fixa cortaria custo e latência. Não foi feito
-   porque depende de o gateway opencode Zen repassar `cache_control`, e isso
-   precisa ser verificado contra a API real antes.
+2. **Prompt caching.** O system prompt é grande e ~90% estático em todo turno, e
+   a entrada domina o custo (~7k tokens de entrada contra ~1k de saída). Cachear
+   a parte fixa cortaria custo e latência. Não foi feito porque depende de o
+   provedor por trás do OpenRouter suportar cache de prompt, e isso precisa ser
+   verificado contra a API real antes.
 3. **`error_patterns` por usuário, não por sessão.** Hoje os padrões recorrentes
    zeram quando você começa uma conversa nova, então um erro crônico pode nunca
    chegar às 3 ocorrências. Precisa de migração + backfill.

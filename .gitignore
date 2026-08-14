@@ -24,7 +24,7 @@ yarn-error.log*
 
 # ==========================================================
 # SECRETS - NEVER COMMIT THESE
-# OPENCODE_API_KEY and the Neon DATABASE_URL live in .env.local
+# OPENROUTER_API_KEY and the Neon DATABASE_URL live in .env.local
 # ==========================================================
 .env
 .env.local

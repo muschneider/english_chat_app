@@ -6,7 +6,7 @@ import {
 } from "ai";
 import { z } from "zod";
 import type { UserMemoryRow } from "@/lib/db/schema";
-import { getTeacherModel } from "./provider";
+import { CHAT_PROVIDER_OPTIONS, getTeacherModel } from "./provider";
 import {
   panelsSchema,
   teacherTurnSchema,
@@ -267,10 +267,9 @@ async function withStructuredRetry<T>(
 }
 
 /**
- * Calls the teacher model (via opencode Zen) and returns the structured
- * teacher turn. The learner's identity + long-term memory and the dynamic tutor
- * state are merged into the system prompt so they never leak into the visible
- * conversation text.
+ * Calls the teacher model and returns the structured teacher turn. The
+ * learner's identity + long-term memory and the dynamic tutor state are merged
+ * into the system prompt so they never leak into the visible conversation text.
  */
 export async function generateTeacherTurn(
   args: GenerateTurnArgs,
@@ -339,6 +338,9 @@ export async function streamTeacherChat(
     // model stops as soon as Sam's line is naturally done.
     maxOutputTokens: 1024,
     maxRetries: 2,
+    // Trim the thinking budget: this is the one call the learner watches.
+    // See CHAT_PROVIDER_OPTIONS for the measurements.
+    providerOptions: CHAT_PROVIDER_OPTIONS,
   });
 
   let full = "";
