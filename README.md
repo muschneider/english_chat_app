@@ -366,7 +366,8 @@ src/
                              # password_reset_tokens
       index.ts               # cliente Drizzle + Neon (lazy)
     services/conversation.ts # orquestra IA + banco + nível + memória + avaliação
-    topics.ts                # 19 tópicos (slug/pt/en) + sorteio
+    topics.ts                # 19 tópicos (slug/pt/en) + sorteio +
+                             # assunto/contexto livres (limites e sanitização)
     time.ts                  # daypart, weekday e "há quanto tempo você sumiu"
     levels.ts                # histerese do nível adaptativo (ver abaixo)
     levelMeta.ts
@@ -413,6 +414,16 @@ drizzle/                     # migrações SQL geradas
 - **Assunto aleatório (ou escolhido)** → `lib/topics.ts` (19 tópicos) +
   `TopicPicker.tsx` no botão "Nova". Sem escolha, sorteia um; o slug fica em
   `sessions.topic` e ancora a conversa (`prompt.ts`).
+- **Assunto próprio + contexto** → no mesmo modal, "✏️ Escrever meu assunto"
+  abre um campo de assunto e um de contexto opcional. O texto vai para
+  `sessions.custom_topic` / `sessions.topic_context` (aí `sessions.topic` fica
+  nulo) e é injetado em **todos** os prompts da conversa, não só na abertura.
+  Serve para praticar uma situação real ("reunião de review amanhã, preciso
+  justificar um atraso") em vez de um tema genérico. Como o aluno escreve em
+  português, o prompt marca o texto como sendo na língua nativa dele — o tutor
+  usa o conteúdo e continua respondendo só em inglês, sem repetir o briefing
+  de volta. Limites em `topics.ts` (80 / 600 caracteres), aplicados no
+  servidor por `sanitizeCustomTopic`/`sanitizeTopicContext`.
 - **Avaliação periódica de nível** → a cada 6 respostas (`turns_since_assessment`)
   o professor devolve `assessment` (nível estimado + pontos fortes/focos) →
   `AssessmentCard.tsx`, com botão para aplicar a sugestão.

@@ -6,7 +6,11 @@ import {
 } from "@/lib/services/conversation";
 import { getCurrentUser } from "@/lib/auth/session";
 import type { UserRow } from "@/lib/db/schema";
-import { isTopicSlug } from "@/lib/topics";
+import {
+  isTopicSlug,
+  sanitizeCustomTopic,
+  sanitizeTopicContext,
+} from "@/lib/topics";
 import { isDaypart, isWeekday, type Daypart, type Weekday } from "@/lib/time";
 
 export const runtime = "nodejs";
@@ -15,20 +19,33 @@ export const maxDuration = 60;
 
 /**
  * Best-effort read of the optional new-session options from the request body:
- * a chosen topic slug and the learner's local part of the day. The body can
- * only be consumed once, so both are parsed together.
+ * the subject of the conversation (a curated slug, or one the learner typed
+ * along with some context) and their local part of the day. The body can only
+ * be consumed once, so everything is parsed together.
+ *
+ * The free-text fields are trimmed and length-capped here rather than trusted;
+ * anything unusable simply collapses to `undefined` and the service falls back
+ * to a slug, so a malformed body can never fail a new conversation.
  */
-async function readSessionOptions(
-  request: Request,
-): Promise<{ topic?: string; daypart?: Daypart; weekday?: Weekday }> {
+async function readSessionOptions(request: Request): Promise<{
+  topic?: string;
+  customTopic?: string;
+  topicContext?: string;
+  daypart?: Daypart;
+  weekday?: Weekday;
+}> {
   try {
     const body = (await request.json()) as {
       topic?: unknown;
+      customTopic?: unknown;
+      topicContext?: unknown;
       daypart?: unknown;
       weekday?: unknown;
     };
     return {
       topic: isTopicSlug(body?.topic) ? body.topic : undefined,
+      customTopic: sanitizeCustomTopic(body?.customTopic),
+      topicContext: sanitizeTopicContext(body?.topicContext),
       daypart: isDaypart(body?.daypart) ? body.daypart : undefined,
       weekday: isWeekday(body?.weekday) ? body.weekday : undefined,
     };
@@ -56,14 +73,10 @@ export async function POST(request: Request) {
   const auth = await requireApiUser();
   if ("response" in auth) return auth.response;
 
-  const { topic, daypart, weekday } = await readSessionOptions(request);
+  const options = await readSessionOptions(request);
 
   try {
-    const { session, message } = await createSession(auth.user.id, {
-      topic,
-      daypart,
-      weekday,
-    });
+    const { session, message } = await createSession(auth.user.id, options);
     return NextResponse.json({
       session: {
         id: session.id,

@@ -7,6 +7,7 @@ import type { ClientMessage } from "@/lib/services/conversation";
 import type { AppUser } from "@/lib/auth/types";
 import { logoutAction } from "@/lib/auth/actions";
 import { currentDaypart, currentWeekday } from "@/lib/time";
+import type { NewConversationTopic } from "@/lib/topics";
 import { readChatStream } from "@/lib/ai/chat-stream";
 import { MessageBubble } from "./MessageBubble";
 import { TypingIndicator } from "./TypingIndicator";
@@ -100,7 +101,10 @@ export function ChatApp({ user }: { user: AppUser }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  async function startNewSession(topic?: string, cancelled = false) {
+  async function startNewSession(
+    topic?: NewConversationTopic,
+    cancelled = false,
+  ) {
     setBooting(true);
     setError(null);
     setStuck(null);
@@ -111,7 +115,7 @@ export function ChatApp({ user }: { user: AppUser }) {
       body: JSON.stringify({
         daypart: currentDaypart(),
         weekday: currentWeekday(),
-        ...(topic ? { topic } : {}),
+        ...topic,
       }),
     });
     if (!res.ok) throw new Error("failed to create session");
@@ -124,7 +128,7 @@ export function ChatApp({ user }: { user: AppUser }) {
     setBooting(false);
   }
 
-  const handleNewConversation = async (topic?: string) => {
+  const handleNewConversation = async (topic?: NewConversationTopic) => {
     if (sending || booting) return;
     setMessages([]);
     try {

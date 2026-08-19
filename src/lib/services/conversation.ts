@@ -28,6 +28,8 @@ import { describeGap, type Daypart, type Weekday } from "@/lib/time";
 import {
   isTopicSlug,
   randomTopicSlug,
+  sanitizeCustomTopic,
+  sanitizeTopicContext,
   topicEnLabel,
   topicPtLabel,
 } from "@/lib/topics";
@@ -198,9 +200,33 @@ async function upsertUserMemories(userId: string, updates: MemoryUpdate[]) {
   }
 }
 
+/**
+ * The subject fields every turn of a conversation is built around, shaped to be
+ * spread straight into a `TurnContext`.
+ *
+ * A subject the learner typed wins over the picked slug: it is more specific,
+ * and it is the only one they actually asked for.
+ */
+function sessionTopic(session: SessionRow): {
+  topic: string;
+  topicIsCustom: boolean;
+  topicContext?: string;
+} {
+  const custom = session.customTopic?.trim();
+  return {
+    topic: custom || topicEnLabel(session.topic),
+    topicIsCustom: Boolean(custom),
+    topicContext: session.topicContext ?? undefined,
+  };
+}
+
 export interface CreateSessionOptions {
   /** A topic slug the learner picked; when absent/invalid a random one is used. */
   topic?: string;
+  /** A subject the learner typed in their own words. Takes precedence over `topic`. */
+  customTopic?: string;
+  /** Optional background about the subject, in the learner's own words. */
+  topicContext?: string;
   /** The learner's LOCAL part of the day, so the opening greeting fits the clock. */
   daypart?: Daypart;
   /** The learner's LOCAL weekday, so the tutor can notice it's Friday. */
@@ -222,19 +248,33 @@ export async function createSession(
   // The learner's self-declared level is the starting point; the adaptive
   // engine drifts from there as the conversation progresses.
   const startingLevel = user.englishLevel;
-  // A conversation opens on the chosen topic, or a random one for variety.
-  const topicSlug = isTopicSlug(options.topic) ? options.topic : randomTopicSlug();
+  // A conversation opens on the subject the learner typed, else on the topic
+  // they picked, else on a random one for variety — in that order. The two are
+  // exclusive: a written subject leaves no slug to store.
+  const customTopic = sanitizeCustomTopic(options.customTopic);
+  const topicContext = sanitizeTopicContext(options.topicContext);
+  const topicSlug = customTopic
+    ? null
+    : isTopicSlug(options.topic)
+      ? options.topic
+      : randomTopicSlug();
 
   const [session] = await db
     .insert(sessions)
-    .values({ userId, currentLevel: startingLevel, topic: topicSlug })
+    .values({
+      userId,
+      currentLevel: startingLevel,
+      topic: topicSlug,
+      customTopic,
+      topicContext,
+    })
     .returning();
 
   const context: TurnContext = {
     intent: "start",
     currentLevel: startingLevel,
     recentErrorScore: session.recentErrorScore,
-    topic: topicEnLabel(topicSlug),
+    ...sessionTopic(session),
     daypart: options.daypart,
     weekday: options.weekday,
   };
@@ -262,7 +302,7 @@ export async function createSession(
     .update(sessions)
     .set({
       currentLevel: startingLevel,
-      title: topicPtLabel(topicSlug),
+      title: customTopic ?? topicPtLabel(topicSlug),
       updatedAt: new Date(),
     })
     .where(eq(sessions.id, session.id))
@@ -447,7 +487,7 @@ export async function advanceConversation(
   const inputs = await loadTurnInputs(sessionId, userId);
   if (!inputs) return null;
   const { session, profile, memories, history, gap, tally, errorTally } = inputs;
-  const topicLabel = topicEnLabel(session.topic);
+  const topic = sessionTopic(session);
 
   if (intent === "hint") {
     const hintLevel = Math.min(Math.max(args.hintLevel ?? 1, 1), 3);
@@ -463,7 +503,7 @@ export async function advanceConversation(
         currentLevel: session.currentLevel,
         recentErrorScore: session.recentErrorScore,
         hintLevel,
-        topic: topicLabel,
+        ...topic,
         daypart: args.daypart,
         weekday: args.weekday,
         gap,
@@ -508,7 +548,7 @@ export async function advanceConversation(
       intent: "reply",
       currentLevel: session.currentLevel,
       recentErrorScore: session.recentErrorScore,
-      topic: topicLabel,
+      ...topic,
       daypart: args.daypart,
       weekday: args.weekday,
       gap,
@@ -688,7 +728,7 @@ export async function advanceConversationStream(
   const inputs = await loadTurnInputs(sessionId, userId);
   if (!inputs) return null;
   const { session, profile, memories, history, gap, tally, errorTally } = inputs;
-  const topicLabel = topicEnLabel(session.topic);
+  const topic = sessionTopic(session);
 
   // intent === "reply"
   const text = (args.message ?? "").trim();
@@ -713,7 +753,7 @@ export async function advanceConversationStream(
     intent: "reply",
     currentLevel: session.currentLevel,
     recentErrorScore: session.recentErrorScore,
-    topic: topicLabel,
+    ...topic,
     daypart: args.daypart,
     weekday: args.weekday,
     gap,
@@ -772,7 +812,7 @@ export async function advanceConversationStream(
 
         const turn: TeacherTurn = {
           conversation,
-          ...(panels ?? neutralPanels(session.currentLevel, topicLabel)),
+          ...(panels ?? neutralPanels(session.currentLevel, topic.topic)),
         };
 
         const persisted = await persistReplyTurn({

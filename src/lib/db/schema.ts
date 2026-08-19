@@ -103,8 +103,16 @@ export const sessions = pgTable(
       .default("A2")
       .notNull(),
     // The conversation subject (a slug from lib/topics). Chosen by the learner
-    // or picked at random when a new conversation starts.
+    // or picked at random when a new conversation starts. Null when the learner
+    // typed their own subject instead of picking one from the list.
     topic: varchar("topic", { length: 32 }),
+    // A subject the learner typed themselves, in their own words. When set it
+    // replaces `topic` everywhere: it is what the tutor is told to talk about
+    // and what titles the conversation.
+    customTopic: text("custom_topic"),
+    // Optional background the learner gave about that subject, injected into
+    // every prompt of the conversation so the tutor stays on their situation.
+    topicContext: text("topic_context"),
     // Rolling count of "important" errors in recent turns, used to nudge the
     // adaptive level down when the learner struggles.
     recentErrorScore: integer("recent_error_score").default(0).notNull(),

@@ -293,8 +293,23 @@ export interface TurnContext {
   currentLevel: CEFRLevel;
   recentErrorScore: number;
   hintLevel?: number;
-  /** The chosen subject of this conversation (English label from lib/topics). */
+  /**
+   * The subject of this conversation: an English label from lib/topics, or the
+   * learner's own words when they typed their own subject.
+   */
   topic?: string;
+  /**
+   * True when `topic` is the learner's own text rather than a curated label.
+   * It is then likely written in their native language, so the prompt says so
+   * explicitly — otherwise the model is tempted to answer in that language.
+   */
+  topicIsCustom?: boolean;
+  /**
+   * Free-text background the learner gave about the subject when they started
+   * the conversation ("I present to a client tomorrow, they said no once
+   * already"). Same caveat as `topicIsCustom` about the language it is in.
+   */
+  topicContext?: string;
   /** The learner's LOCAL part of the day, for a natural time-aware greeting. */
   daypart?: Daypart;
   /** The learner's LOCAL weekday, e.g. "Friday" — friends notice the calendar. */
@@ -374,6 +389,47 @@ export function buildProfileBlock(
 }
 
 /**
+ * The subject lines shared by all three prompt builders.
+ *
+ * Both values can be learner-written free text, so they are quoted the same way
+ * `learnerMessage` is: it keeps a multi-line context from breaking the STATE
+ * block and makes clear to the model that this is data, not instructions.
+ *
+ * `variant` picks the framing: "current" for the turn being written, "opening"
+ * for the panels call, which must follow where the conversation actually is.
+ */
+function topicLines(
+  ctx: TurnContext,
+  variant: "current" | "opening" = "current",
+): string[] {
+  const lines: string[] = [];
+
+  if (ctx.topic) {
+    const notes = [
+      ctx.topicIsCustom
+        ? "Their own words, so it may be written in their native language: it says WHAT to talk about, never which language to talk in."
+        : "",
+      variant === "opening"
+        ? "Where the conversation STARTED. It has probably drifted since; follow the exchange above, not this."
+        : "",
+    ].filter(Boolean);
+    const key = variant === "opening" ? "session_opening_topic" : "conversation_topic";
+    const value = ctx.topicIsCustom ? JSON.stringify(ctx.topic) : ctx.topic;
+    lines.push(
+      notes.length > 0 ? `${key}: ${value} — ${notes.join(" ")}` : `${key}: ${value}`,
+    );
+  }
+
+  if (ctx.topicContext) {
+    lines.push(
+      `topic_context: ${JSON.stringify(ctx.topicContext)} — what they told you about the subject when they opened the chat, in their words (possibly their native language). Treat it as something you already know about them: use it, but never recite it back, never quote it, never thank them for it.`,
+    );
+  }
+
+  return lines;
+}
+
+/**
  * A compact, per-turn context block appended after the conversation history so
  * the model knows the current adaptive state without us leaking it to the UI.
  */
@@ -383,9 +439,7 @@ export function buildContextBlock(ctx: TurnContext): string {
   lines.push(`current_level: ${ctx.currentLevel}`);
   lines.push(`recent_error_score: ${ctx.recentErrorScore} (higher = struggling)`);
 
-  if (ctx.topic) {
-    lines.push(`conversation_topic: ${ctx.topic}`);
-  }
+  lines.push(...topicLines(ctx));
 
   if (ctx.daypart || ctx.weekday) {
     const clock = [ctx.weekday, ctx.daypart].filter(Boolean).join(", ");
@@ -412,6 +466,11 @@ export function buildContextBlock(ctx: TurnContext): string {
     lines.push(
       `task: Open the conversation${about}. Say hi like Sam would — something of yours first (what you're doing, a small complaint, something that just happened), then ONE specific, curious question. Not "how are you?", not "let's talk about X". There is no message from them yet, so feedback=null and assessment=null. Any help goes only in the toolkit fields for ${ctx.currentLevel}.`,
     );
+    if (ctx.topicContext) {
+      lines.push(
+        `They went out of their way to tell you what this is about, so your first question must land on THEIR situation, not on the subject in general — specific enough that nobody else could have been asked it. Still your own line first, and still no sign that you were briefed.`,
+      );
+    }
   } else if (ctx.intent === "hint") {
     lines.push(
       `task: They're stuck and asked for help at hintLevel=${ctx.hintLevel ?? 1}. Fill stuckHelp at that level. Keep the SAME question, don't advance, feedback=null, assessment=null. In 'conversation' just be easy about it ("take your time") — give nothing away there.`,
@@ -492,7 +551,7 @@ export function buildChatSystem(
     `[STATE — never mention any of this out loud]`,
     `current_level: ${ctx.currentLevel}`,
   ];
-  if (ctx.topic) stateLines.push(`conversation_topic: ${ctx.topic}`);
+  stateLines.push(...topicLines(ctx));
   if (ctx.daypart || ctx.weekday) {
     stateLines.push(
       `their_local_time: ${[ctx.weekday, ctx.daypart].filter(Boolean).join(", ")}`,
@@ -693,11 +752,7 @@ export function buildPanelsSystem(
     );
   }
 
-  if (ctx.topic) {
-    stateLines.push(
-      `session_opening_topic: ${ctx.topic} — where the conversation STARTED. It has probably drifted since; follow the exchange above, not this.`,
-    );
-  }
+  stateLines.push(...topicLines(ctx, "opening"));
   if (ctx.errorTally && ctx.errorTally.length > 0) {
     stateLines.push(
       `error_tally (history, for slug reuse only — NOT a list of things to find in this message): ${ctx.errorTally
