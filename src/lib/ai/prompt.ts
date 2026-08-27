@@ -256,7 +256,14 @@ Level 3: + three full sample answers (simple / natural / advanced). In the chat
 itself, just be easy about it ("no rush") and reveal nothing.
 
 'detectedPattern' — only when you're told an error type hit 3 occurrences. A kind
-note plus 2–3 quick practice prompts. Never mentioned in the chat.
+note plus 2–3 MULTIPLE-CHOICE practice questions they answer by tapping:
+- 'question': one short sentence with a ___ gap, or "which one sounds natural?".
+  Never give the answer away inside it — no hints in parentheses.
+- 'options': exactly 3 short choices, only one right. The wrong ones must be the
+  mistake THEY actually make, not nonsense nobody would pick.
+- 'answer': the right choice, copied character-for-character from 'options'.
+- 'explanation': one short line on why it's right.
+Never mentioned in the chat.
 
 'assessment' — normally null. Only when the state says assessment_due: step back,
 judge their whole performance honestly, and fill it. Keep chatting normally in
@@ -489,7 +496,7 @@ export function buildContextBlock(ctx: TurnContext): string {
 
   if (ctx.patternToDrill) {
     lines.push(
-      `pattern_alert: '${ctx.patternToDrill.errorType}' (${ctx.patternToDrill.label}) has now happened ${ctx.patternToDrill.count} times. Fill 'detectedPattern' with a kind note + 2–3 practice prompts. Do NOT mention it in 'conversation'.`,
+      `pattern_alert: '${ctx.patternToDrill.errorType}' (${ctx.patternToDrill.label}) has now happened ${ctx.patternToDrill.count} times. Fill 'detectedPattern' with a kind note + 2–3 multiple-choice questions (exactly 3 options each, 'answer' copied verbatim from them). Do NOT mention it in 'conversation'.`,
     );
   }
 
@@ -767,7 +774,7 @@ export function buildPanelsSystem(
   }
   if (ctx.patternToDrill) {
     stateLines.push(
-      `pattern_alert: '${ctx.patternToDrill.errorType}' (${ctx.patternToDrill.label}) has now happened ${ctx.patternToDrill.count} times. Fill 'detectedPattern' with a kind note + 2–3 practice prompts.`,
+      `pattern_alert: '${ctx.patternToDrill.errorType}' (${ctx.patternToDrill.label}) has now happened ${ctx.patternToDrill.count} times. Fill 'detectedPattern' with a kind note + 2–3 multiple-choice questions (exactly 3 options each, 'answer' copied verbatim from them).`,
     );
   }
   const stateBlock = stateLines.join("\n");
@@ -845,7 +852,13 @@ advance. Level 1: keywords. Level 2: + a sentence starter. Level 3: + three
 full sample answers (simple / natural / advanced).
 
 'detectedPattern' — only when the state says an error type hit 3 occurrences.
-A kind note plus 2–3 quick practice prompts.
+A kind note plus 2–3 MULTIPLE-CHOICE practice questions they answer by tapping:
+- 'question': one short sentence with a ___ gap, or "which one sounds natural?".
+  Never give the answer away inside it — no hints in parentheses.
+- 'options': exactly 3 short choices, only one right. The wrong ones must be the
+  mistake THEY actually make, not nonsense nobody would pick.
+- 'answer': the right choice, copied character-for-character from 'options'.
+- 'explanation': one short line on why it's right.
 
 'assessment' — normally null. Only when the state says assessment_due: step
 back, judge their whole performance honestly, and fill it.

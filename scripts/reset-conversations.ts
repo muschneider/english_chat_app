@@ -9,6 +9,9 @@
  *   - users
  *   - auth_sessions (active logins)
  *   - user_memories (durable cross-conversation facts about the learner)
+ *   - detected_patterns (the learner's permanent log of "I noticed a pattern";
+ *     it holds session_id/message_id as plain columns, not foreign keys, so
+ *     TRUNCATE ... CASCADE below cannot reach it)
  *
  * Usage (env loaded from .env.local by mise or via --env-file):
  *   CONFIRM=YES mise run db:reset-conversations

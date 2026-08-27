@@ -334,10 +334,11 @@ src/
     api/translate/route.ts  # traduz um trecho curto para a língua do aluno
     forgot/page.tsx         # pedir link de redefinição de senha
     reset/page.tsx          # definir nova senha a partir do link do e-mail
-    settings/page.tsx       # nível + língua + senha + memória do tutor
+    settings/page.tsx       # nível + língua + senha + padrões + memória do tutor
     page.tsx, layout.tsx, globals.css
   components/                # ChatApp, MessageBubble, SurvivalKit, FeedbackCard,
-                             # StuckHelp, PatternAlert, AssessmentCard,
+                             # StuckHelp, PatternAlert, PatternDrills,
+                             # PatternHistory, AssessmentCard,
                              # TopicPicker, ChatInput, TranslatableText,
                              # LanguageSettingsForm, LevelSettingsForm,
                              # auth/{AuthShell,LoginForm,RegisterForm,
@@ -362,10 +363,11 @@ src/
     languages.ts             # lista de línguas nativas suportadas (código + label)
     db/
       schema.ts              # users, auth_sessions, sessions, messages,
-                             # error_patterns, user_memories,
-                             # password_reset_tokens
+                             # error_patterns, detected_patterns,
+                             # user_memories, password_reset_tokens
       index.ts               # cliente Drizzle + Neon (lazy)
     services/conversation.ts # orquestra IA + banco + nível + memória + avaliação
+    services/patterns.ts     # grava/lista os "I noticed a pattern" do aluno
     topics.ts                # 19 tópicos (slug/pt/en) + sorteio +
                              # assunto/contexto livres (limites e sanitização)
     time.ts                  # daypart, weekday e "há quanto tempo você sumiu"
@@ -395,6 +397,20 @@ drizzle/                     # migrações SQL geradas
   (correções seletivas, versão nativa, explicação curta).
 - **"Percebi um padrão" após 3 erros iguais** → tabela `error_patterns` +
   `conversation.ts` (contagem por `errorType`) + `PatternAlert.tsx`.
+  Os exercícios ("Quick practice") são de **múltipla escolha**: 3 alternativas,
+  o aluno toca em uma e é corrigido na hora — a certa fica verde, a errada
+  vermelha e a explicação aparece embaixo. A correção acontece **no browser**
+  (`PatternDrills.tsx`): a resposta já viajou junto com a mensagem, então não há
+  round-trip nem latência entre o toque e a correção. Drills antigos (quando
+  eram só texto) e qualquer um que o modelo escreva mal são degradados para
+  leitura por `normalizeDrills` (`lib/ai/patterns.ts`) — nada quebra, nada some.
+- **Histórico de padrões** → tabela `detected_patterns` (escopo por **usuário**)
+  + `services/patterns.ts` + `PatternHistory.tsx` na seção "Padrões que o tutor
+  percebeu" em `/settings`. Todo aviso é gravado no momento em que aparece e
+  continua lá para revisão, com os exercícios refazíveis, muito depois de a
+  conversa ter acabado. `session_id`/`message_id` são colunas simples, **não**
+  foreign keys, de propósito: `TRUNCATE ... CASCADE` esvazia toda tabela que
+  referencia a truncada, e apagar conversas não pode apagar o que elas ensinaram.
 - **Travou? Ajuda em 3 níveis** → botão "I'm stuck" → `stuckHelp` → `StuckHelp.tsx`.
 - **Voz** → Web Speech API (mic e "listen"), client-side, com fallback.
 - **Nível de inglês no cadastro + configurações** → coluna `users.english_level`
@@ -438,7 +454,7 @@ drizzle/                     # migrações SQL geradas
 
 > **Após atualizar:** aplique a migração nova no Neon uma vez —
 > `mise run db:apply` (ou `mise run db:push`). Ela só adiciona colunas/tabela
-> (aditiva, sem perda de dados). A última é `0005` (`sessions.level_drift`).
+> (aditiva, sem perda de dados). A última é `0007` (`detected_patterns`).
 
 ---
 
@@ -457,7 +473,9 @@ Coisas que valem a pena e que **não** foram implementadas:
    verificado contra a API real antes.
 3. **`error_patterns` por usuário, não por sessão.** Hoje os padrões recorrentes
    zeram quando você começa uma conversa nova, então um erro crônico pode nunca
-   chegar às 3 ocorrências. Precisa de migração + backfill.
+   chegar às 3 ocorrências. Precisa de migração + backfill. (Não confundir com
+   `detected_patterns`: aquela é por usuário e permanente, mas guarda os avisos
+   **já emitidos** — quem conta as ocorrências até disparar continua sendo esta.)
 4. **Compactação de histórico.** `HISTORY_LIMIT = 24` corta a conversa em cru; em
    papos longos o começo simplesmente desaparece. Um resumo rolante preservaria
    o fio da meada.

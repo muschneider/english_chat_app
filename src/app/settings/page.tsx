@@ -9,9 +9,11 @@ import {
   logoutAction,
   logoutAllOtherSessionsAction,
 } from "@/lib/auth/actions";
+import { listDetectedPatterns } from "@/lib/services/patterns";
 import { LevelSettingsForm } from "@/components/LevelSettingsForm";
 import { LanguageSettingsForm } from "@/components/LanguageSettingsForm";
 import { ChangePasswordForm } from "@/components/auth/ChangePasswordForm";
+import { PatternHistory } from "@/components/PatternHistory";
 
 export const dynamic = "force-dynamic";
 
@@ -33,6 +35,7 @@ export default async function SettingsPage() {
     .from(userMemories)
     .where(eq(userMemories.userId, user.id))
     .orderBy(desc(userMemories.updatedAt));
+  const patterns = await listDetectedPatterns(user.id);
 
   return (
     <main className="mx-auto min-h-[100dvh] max-w-2xl px-4 py-8">
@@ -97,6 +100,22 @@ export default async function SettingsPage() {
             Sair de todos os outros dispositivos
           </button>
         </form>
+      </section>
+
+      {/* Detected patterns — the learner's own record of recurring mistakes */}
+      <section
+        id="padroes"
+        className="mb-8 scroll-mt-6 rounded-2xl border border-slate-200 bg-white/80 p-6 shadow-sm backdrop-blur dark:border-slate-800 dark:bg-slate-900/70"
+      >
+        <h2 className="text-sm font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+          Padrões que o tutor percebeu
+        </h2>
+        <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+          Quando o mesmo tipo de erro se repete, o tutor te avisa no chat. Todos
+          esses avisos ficam guardados aqui — abra qualquer um para refazer os
+          exercícios e relembrar.
+        </p>
+        <PatternHistory patterns={patterns} />
       </section>
 
       {/* Memory */}

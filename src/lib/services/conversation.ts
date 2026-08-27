@@ -22,6 +22,7 @@ import {
 import type { MemoryUpdate, Panels, TeacherTurn } from "@/lib/ai/schema";
 import type { DeepPartial } from "@/lib/ai/types";
 import type { LearnerProfile, TurnContext } from "@/lib/ai/prompt";
+import { recordDetectedPattern } from "@/lib/services/patterns";
 import { applyLevelSignal, nextErrorScore } from "@/lib/levels";
 import { getLanguage } from "@/lib/languages";
 import { describeGap, type Daypart, type Weekday } from "@/lib/time";
@@ -434,6 +435,17 @@ async function persistReplyTurn(args: {
           eq(errorPatterns.errorType, patternToDrill.errorType),
         ),
       );
+  }
+
+  // File a permanent, user-scoped copy of the alert so the learner can come
+  // back to it in Settings months later. Never throws (see the service).
+  if (turn.detectedPattern) {
+    await recordDetectedPattern({
+      userId,
+      sessionId,
+      messageId: teacherRow.id,
+      pattern: turn.detectedPattern,
+    });
   }
 
   // Adaptive level + rolling error score. The model's per-turn suggestion is

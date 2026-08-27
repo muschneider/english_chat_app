@@ -9,7 +9,7 @@ import {
   index,
   unique,
 } from "drizzle-orm/pg-core";
-import type { TeacherTurn, CEFRLevel } from "@/lib/ai/schema";
+import type { TeacherTurn, CEFRLevel, PatternDrill } from "@/lib/ai/schema";
 import { DEFAULT_LANGUAGE } from "@/lib/languages";
 
 export type UserRole = "admin" | "user";
@@ -215,6 +215,41 @@ export const errorPatterns = pgTable(
 );
 
 /**
+ * A permanent log of every "I noticed a pattern" the tutor has ever raised.
+ *
+ * `error_patterns` above is a live counter — it resets the moment a pattern is
+ * drilled and it dies with its conversation. This table is the opposite: it is
+ * the learner's own record of what keeps tripping them up, which is only useful
+ * if it outlives the chat it came from. So it hangs off the USER, and
+ * `session_id` / `message_id` are deliberately plain uuid columns rather than
+ * foreign keys: `TRUNCATE ... CASCADE` (see scripts/reset-conversations.ts)
+ * empties every table that references the truncated one regardless of its
+ * ON DELETE rule, and wiping conversations must never erase what they taught.
+ * The two ids stay purely as provenance.
+ */
+export const detectedPatterns = pgTable(
+  "detected_patterns",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id")
+      .references(() => users.id, { onDelete: "cascade" })
+      .notNull(),
+    // Provenance only — intentionally NOT foreign keys (see above).
+    sessionId: uuid("session_id"),
+    messageId: uuid("message_id"),
+    errorType: varchar("error_type", { length: 64 }).notNull(),
+    /** The tutor's friendly explanation, exactly as shown in the chat panel. */
+    message: text("message").notNull(),
+    /** The multiple-choice practice questions, replayable at any time. */
+    drills: jsonb("drills").$type<PatternDrill[]>().default([]).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [index("detected_patterns_user_idx").on(table.userId, table.createdAt)],
+);
+
+/**
  * One-time tokens used by the "forgot password" flow. The user receives an
  * email with a link containing the raw token; only its SHA-256 hash lives here
  * (same pattern as `authSessions.tokenHash`). A token is valid for 1 hour and
@@ -247,5 +282,6 @@ export type AuthSessionRow = typeof authSessions.$inferSelect;
 export type SessionRow = typeof sessions.$inferSelect;
 export type MessageRow = typeof messages.$inferSelect;
 export type ErrorPatternRow = typeof errorPatterns.$inferSelect;
+export type DetectedPatternRow = typeof detectedPatterns.$inferSelect;
 export type UserMemoryRow = typeof userMemories.$inferSelect;
 export type PasswordResetTokenRow = typeof passwordResetTokens.$inferSelect;
