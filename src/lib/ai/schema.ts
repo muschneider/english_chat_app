@@ -21,6 +21,28 @@ export const CEFR_LEVELS = ["A1", "A2", "B1", "B2", "C1", "C2"] as const;
 export const cefrLevelSchema = z.enum(CEFR_LEVELS);
 export type CEFRLevel = (typeof CEFR_LEVELS)[number];
 
+/**
+ * Levels at which EXPLANATORY text is written in the learner's own language
+ * instead of English.
+ *
+ * A beginner cannot read the explanation of their own mistake in the language
+ * they are failing to write — at A1/A2 an English explanation is one more thing
+ * to decode, so it gets skipped and the correction teaches nothing. From B1 up
+ * they can follow it, and reading the explanation in English is itself practice.
+ *
+ * This is the single source of truth for that rule: `prompt.ts` uses it to tell
+ * the model which language to write in, and the UI uses it to decide whether
+ * the "translate" button is still worth showing. The English being TAUGHT
+ * (`original`, `corrected`, `nativeVersion`, quoted examples) always stays in
+ * English regardless of level.
+ */
+export const NATIVE_EXPLANATION_LEVELS = ["A1", "A2"] as const satisfies readonly CEFRLevel[];
+
+/** True when explanatory text for `level` is written in the learner's own language. */
+export function explainsInNativeLanguage(level: CEFRLevel): boolean {
+  return (NATIVE_EXPLANATION_LEVELS as readonly CEFRLevel[]).includes(level);
+}
+
 /** Categories used to file the durable facts the tutor remembers about a learner. */
 export const MEMORY_CATEGORIES = [
   "personal",
@@ -81,7 +103,9 @@ export const correctionSchema = z.object({
   corrected: z.string().describe("The corrected fragment."),
   explanation: z
     .string()
-    .describe("Why it was wrong. Max 2 short lines. Simple, friendly."),
+    .describe(
+      "Why it was wrong. Max 2 short lines. Simple, friendly. LANGUAGE: at A1/A2 write this in the learner's own language (given in the profile block); at B1 and above write it in English. Either way, English words you quote as examples stay in English.",
+    ),
 });
 export type Correction = z.infer<typeof correctionSchema>;
 
@@ -92,6 +116,9 @@ export const feedbackSchema = z.object({
   hasErrors: z.boolean().default(false),
   corrections: maybeList(correctionSchema).describe(
     "Only the MOST IMPORTANT mistakes (max 3). Do not overwhelm the learner. Empty if the message was good.",
+  ),
+  grammarTip: maybe(z.string()).describe(
+    "One quick, reusable rule that generalises the corrections above, so the learner takes away a rule instead of a one-off fix. MUST be null whenever 'corrections' is empty — this is a follow-up to a correction, never standalone advice. Same language rule as 'explanation': the learner's own language at A1/A2, English at B1+, with quoted English examples always in English.",
   ),
   nativeVersion: maybe(z.string()).describe(
     "How a native speaker would naturally say the learner's whole idea. Null if the learner was already natural.",
@@ -115,9 +142,6 @@ export const toolkitSchema = z.object({
   ),
   usefulConnectors: maybeList(z.string()).describe(
     "Connectors like because, but, although, so, however.",
-  ),
-  grammarTip: maybe(z.string()).describe(
-    "One quick, applicable grammar tip. Null when not needed.",
   ),
 });
 export type Toolkit = z.infer<typeof toolkitSchema>;
@@ -200,15 +224,22 @@ export const teacherTurnSchema = z.object({
     .describe(
       "Sam texting his friend, in English. Usually 1-2 sentences; sometimes four words; occasionally four or five sentences when there's a real story. React to what they actually said BEFORE anything else, add something of your own (an opinion, a small complaint, what your cat just did), and about three times out of four end with ONE genuine question. Plain text only — no markdown, no lists, no bold, at most a rare emoji. NEVER restate their message back, never praise them for writing, never say 'That's fascinating' / 'I'd love to hear more' / 'thank you for sharing'. NEVER put corrections, tips, vocabulary, sentence frames, model answers or any teaching here — all of that goes in the feedback/toolkit fields. Vary your opening and your length from the previous message. Never wrap up or end the conversation.",
     ),
-  // `topic` and `level` are write-only: the model states them, nothing reads
-  // them back (the UI uses the session's own topic slug and adaptive level).
-  // They earn their place as scaffolding — naming the level before filling the
-  // toolkit keeps the help calibrated. The defaults are therefore arbitrary and
-  // exist for one reason: a missing key must never cost the learner the turn.
+  // `topic` is write-only: the model states it, nothing reads it back (the UI
+  // uses the session's own topic slug). It earns its place as scaffolding, and
+  // its default is arbitrary — a missing key must never cost the learner the turn.
   topic: z
     .string()
     .default("")
     .describe("Short label of the current topic, e.g. 'Travel'."),
+  // The model's answer here is ALWAYS overwritten by the service layer with the
+  // adaptive level these panels were actually generated at (see
+  // `pinPanelLevel` in services/conversation.ts). Asking for it anyway is still
+  // worth the tokens — naming the level before filling the panels keeps the
+  // help calibrated — but the persisted value is the engine's, not the model's,
+  // because the UI now reads it back: it decides from this whether the
+  // correction explanations are already in the learner's own language. Reading
+  // the model's guess there would make an old message render against a level it
+  // was never written for.
   level: cefrLevelSchema
     .default("B1")
     .describe(
@@ -224,7 +255,7 @@ export const teacherTurnSchema = z.object({
     "A suggested full answer. ONLY for A1. Null for A2 and above.",
   ),
   feedback: maybe(feedbackSchema).describe(
-    "Correction of the learner's PREVIOUS message, shown in the FEEDBACK panel (never inside 'conversation'). Null on the very first turn (no message yet) and when the turn is a stuck-help response.",
+    "Correction of the learner's PREVIOUS message, split across two panels: FEEDBACK (corrections + grammarTip) and LIKE A NATIVE (nativeVersion + encouragement). Never inside 'conversation'. Null on the very first turn (no message yet) and when the turn is a stuck-help response.",
   ),
   detectedPattern: detectedPatternSchema.describe(
     "Set only when the same error type has now happened 3 times. Otherwise null.",

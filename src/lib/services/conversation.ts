@@ -19,7 +19,7 @@ import {
   generateTeacherTurn,
   streamTeacherChat,
 } from "@/lib/ai/teacher";
-import type { MemoryUpdate, Panels, TeacherTurn } from "@/lib/ai/schema";
+import type { CEFRLevel, MemoryUpdate, Panels, TeacherTurn } from "@/lib/ai/schema";
 import type { DeepPartial } from "@/lib/ai/types";
 import type { LearnerProfile, TurnContext } from "@/lib/ai/prompt";
 import { recordDetectedPattern } from "@/lib/services/patterns";
@@ -221,6 +221,30 @@ function sessionTopic(session: SessionRow): {
   };
 }
 
+/**
+ * Stamp a turn with the level its panels were actually generated at.
+ *
+ * The model is asked for `level` as reasoning scaffolding — naming the level
+ * before filling the panels keeps the help calibrated — but its answer is a
+ * guess, and the adaptive engine, not the model, owns that number. The UI now
+ * reads this field back to decide how to render the panels (whether the
+ * correction explanations are already in the learner's own language), so it has
+ * to be the real one.
+ *
+ * It must be the level going INTO the turn, not the one `persistReplyTurn`
+ * computes on the way out: the panels were written under the old level, so a
+ * turn that happens to promote the learner would otherwise be rendered against
+ * a level it was never written for. And because it is stored on the message
+ * row, an old message keeps rendering correctly forever, even after the
+ * learner has drifted several levels away from it.
+ */
+function pinPanelLevel<T extends { level: CEFRLevel }>(
+  turn: T,
+  level: CEFRLevel,
+): T {
+  return { ...turn, level };
+}
+
 export interface CreateSessionOptions {
   /** A topic slug the learner picked; when absent/invalid a random one is used. */
   topic?: string;
@@ -280,12 +304,15 @@ export async function createSession(
     weekday: options.weekday,
   };
 
-  const turn = await generateTeacherTurn({
-    history: [],
-    context,
-    profile: toProfile(user),
-    memories,
-  });
+  const turn = pinPanelLevel(
+    await generateTeacherTurn({
+      history: [],
+      context,
+      profile: toProfile(user),
+      memories,
+    }),
+    startingLevel,
+  );
 
   const [teacherRow] = await db
     .insert(messages)
@@ -508,22 +535,25 @@ export async function advanceConversation(
       content: `I'm not sure how to answer this. Please help me (hint level ${hintLevel}).`,
     });
 
-    const turn = await generateTeacherTurn({
-      history,
-      context: {
-        intent: "hint",
-        currentLevel: session.currentLevel,
-        recentErrorScore: session.recentErrorScore,
-        hintLevel,
-        ...topic,
-        daypart: args.daypart,
-        weekday: args.weekday,
-        gap,
-        errorTally,
-      },
-      profile,
-      memories,
-    });
+    const turn = pinPanelLevel(
+      await generateTeacherTurn({
+        history,
+        context: {
+          intent: "hint",
+          currentLevel: session.currentLevel,
+          recentErrorScore: session.recentErrorScore,
+          hintLevel,
+          ...topic,
+          daypart: args.daypart,
+          weekday: args.weekday,
+          gap,
+          errorTally,
+        },
+        profile,
+        memories,
+      }),
+      session.currentLevel,
+    );
 
     return {
       turn,
@@ -554,29 +584,32 @@ export async function advanceConversation(
   // Time for a periodic level assessment?
   const assessmentDue = session.turnsSinceAssessment + 1 >= ASSESSMENT_INTERVAL;
 
-  const turn = await generateTeacherTurn({
-    history,
-    context: {
-      intent: "reply",
-      currentLevel: session.currentLevel,
-      recentErrorScore: session.recentErrorScore,
-      ...topic,
-      daypart: args.daypart,
-      weekday: args.weekday,
-      gap,
-      assessmentDue,
-      errorTally,
-      patternToDrill: patternToDrill
-        ? {
-            errorType: patternToDrill.errorType,
-            label: patternToDrill.label,
-            count: patternToDrill.count,
-          }
-        : null,
-    },
-    profile,
-    memories,
-  });
+  const turn = pinPanelLevel(
+    await generateTeacherTurn({
+      history,
+      context: {
+        intent: "reply",
+        currentLevel: session.currentLevel,
+        recentErrorScore: session.recentErrorScore,
+        ...topic,
+        daypart: args.daypart,
+        weekday: args.weekday,
+        gap,
+        assessmentDue,
+        errorTally,
+        patternToDrill: patternToDrill
+          ? {
+              errorType: patternToDrill.errorType,
+              label: patternToDrill.label,
+              count: patternToDrill.count,
+            }
+          : null,
+      },
+      profile,
+      memories,
+    }),
+    session.currentLevel,
+  );
 
   // Persist the teacher's structured turn + drive the adaptive engine.
   const persisted = await persistReplyTurn({
@@ -708,7 +741,6 @@ function neutralPanels(
       usefulVerbs: [],
       usefulExpressions: [],
       usefulConnectors: [],
-      grammarTip: null,
     },
     miniStructure: null,
     modelAnswer: null,
@@ -822,10 +854,13 @@ export async function advanceConversationStream(
           return null;
         });
 
-        const turn: TeacherTurn = {
-          conversation,
-          ...(panels ?? neutralPanels(session.currentLevel, topic.topic)),
-        };
+        const turn: TeacherTurn = pinPanelLevel(
+          {
+            conversation,
+            ...(panels ?? neutralPanels(session.currentLevel, topic.topic)),
+          },
+          session.currentLevel,
+        );
 
         const persisted = await persistReplyTurn({
           sessionId,

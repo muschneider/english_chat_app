@@ -2,14 +2,22 @@
 
 import { useState } from "react";
 import type { Toolkit } from "@/lib/ai/schema";
-import { TranslatableText } from "./TranslatableText";
 
+/**
+ * The HELPFUL TOOLKIT panel: the language the learner needs to ANSWER the
+ * question Sam just asked.
+ *
+ * Everything in here is pre-answer help, and everything in here is English the
+ * learner is meant to copy — which is why there is no translate button on this
+ * card. The grammar tip used to live here and no longer does: it explains a
+ * mistake that has already been made, so it belongs with the corrections, in
+ * `FeedbackCard`.
+ */
 interface Props {
   toolkit: Toolkit;
   miniStructure: string | null;
   modelAnswer: string | null;
   defaultOpen?: boolean;
-  nativeLanguage: string;
 }
 
 function ChipRow({ title, items }: { title: string; items: string[] }) {
@@ -38,16 +46,14 @@ export function SurvivalKit({
   miniStructure,
   modelAnswer,
   defaultOpen = false,
-  nativeLanguage,
 }: Props) {
   const [open, setOpen] = useState(defaultOpen);
 
   const hasVerbs = toolkit.usefulVerbs.length > 0;
   const hasExpr = toolkit.usefulExpressions.length > 0;
   const hasConn = toolkit.usefulConnectors.length > 0;
-  const hasTip = Boolean(toolkit.grammarTip);
   const hasAnything =
-    hasVerbs || hasExpr || hasConn || hasTip || miniStructure || modelAnswer;
+    hasVerbs || hasExpr || hasConn || miniStructure || modelAnswer;
 
   if (!hasAnything) return null;
 
@@ -87,21 +93,6 @@ export function SurvivalKit({
           <ChipRow title="Useful verbs" items={toolkit.usefulVerbs} />
           <ChipRow title="Useful expressions" items={toolkit.usefulExpressions} />
           <ChipRow title="Useful connectors" items={toolkit.usefulConnectors} />
-
-          {hasTip && (
-            <div className="rounded-xl border border-amber-200/70 bg-amber-50/70 px-3 py-2.5 text-sm text-amber-900 dark:border-amber-800/40 dark:bg-amber-950/30 dark:text-amber-100">
-              <p>
-                <span className="font-semibold">💡 Grammar tip: </span>
-                {toolkit.grammarTip}
-              </p>
-              <TranslatableText
-                text={toolkit.grammarTip ?? ""}
-                targetLang={nativeLanguage}
-                tone="amber"
-                label="dica"
-              />
-            </div>
-          )}
 
           {miniStructure && (
             <div>

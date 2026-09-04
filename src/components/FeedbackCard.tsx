@@ -1,20 +1,43 @@
-import type { Feedback } from "@/lib/ai/schema";
+import type { CEFRLevel, Feedback } from "@/lib/ai/schema";
+import { explainsInNativeLanguage } from "@/lib/ai/schema";
 import { TranslatableText } from "./TranslatableText";
 
+/**
+ * The FEEDBACK panel: what they got wrong in their last message, and the rule
+ * behind it.
+ *
+ * Deliberately holds ONLY the corrective half of `feedback`. The rewarding half
+ * — the natural version and the encouragement — lives in its own card
+ * (`NativeVersionCard`), because the two answer different questions ("what did
+ * I break?" vs "how would a native say this?") and stacking them in one box
+ * made the second read as a footnote to the first.
+ *
+ * The grammar tip renders HERE rather than in the Helpful Toolkit: it is a
+ * generalisation of the corrections above it, so it is useless — and often
+ * confusing — detached from them. The model returns it as `feedback.grammarTip`
+ * and only when there is something to correct.
+ */
 export function FeedbackCard({
   feedback,
+  level,
   nativeLanguage,
 }: {
   feedback: Feedback;
+  /**
+   * The level these panels were GENERATED at (`payload.level`, pinned by the
+   * service layer), not the learner's level right now. It decides whether the
+   * explanations below are already written in `nativeLanguage`.
+   */
+  level: CEFRLevel;
   nativeLanguage: string;
 }) {
   const hasCorrections = feedback.corrections.length > 0;
-  const showCard =
-    hasCorrections || feedback.nativeVersion || feedback.encouragement;
-  if (!showCard) return null;
+  const grammarTip = feedback.grammarTip;
+  if (!hasCorrections && !grammarTip) return null;
 
-  const divider =
-    "border-t border-emerald-200/60 pt-3 dark:border-emerald-900/50";
+  // At A1/A2 the model already wrote the explanations in the learner's own
+  // language, so offering to translate them into that same language is noise.
+  const alreadyTranslated = explainsInNativeLanguage(level);
 
   return (
     <div className="ml-11 max-w-[85%] rounded-2xl border border-emerald-200/80 bg-emerald-50/50 p-4 dark:border-emerald-900/50 dark:bg-emerald-950/25">
@@ -52,43 +75,37 @@ export function FeedbackCard({
               <p className="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
                 {c.explanation}
               </p>
-              <TranslatableText
-                text={c.explanation}
-                targetLang={nativeLanguage}
-                tone="emerald"
-                label="explicação"
-              />
+              {!alreadyTranslated && (
+                <TranslatableText
+                  text={c.explanation}
+                  targetLang={nativeLanguage}
+                  tone="emerald"
+                  label="explicação"
+                />
+              )}
             </li>
           ))}
         </ul>
       )}
 
-      {feedback.nativeVersion && (
-        <div className={`mt-3 ${hasCorrections ? divider : ""}`}>
-          <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-            🗣️ Like a native
-          </p>
-          <p className="mt-1 text-sm italic text-slate-700 dark:text-slate-200">
-            {feedback.nativeVersion}
-          </p>
-        </div>
-      )}
-
-      {feedback.encouragement && (
+      {grammarTip && (
         <div
-          className={`mt-3 ${
-            hasCorrections || feedback.nativeVersion ? divider : ""
+          className={`rounded-xl border border-amber-200/70 bg-amber-50/70 px-3 py-2.5 text-sm text-amber-900 dark:border-amber-800/40 dark:bg-amber-950/30 dark:text-amber-100 ${
+            hasCorrections ? "mt-3" : ""
           }`}
         >
-          <p className="text-sm font-medium text-emerald-800 dark:text-emerald-200">
-            {feedback.encouragement}
+          <p>
+            <span className="font-semibold">💡 Grammar tip: </span>
+            {grammarTip}
           </p>
-          <TranslatableText
-            text={feedback.encouragement}
-            targetLang={nativeLanguage}
-            tone="emerald"
-            label="feedback"
-          />
+          {!alreadyTranslated && (
+            <TranslatableText
+              text={grammarTip}
+              targetLang={nativeLanguage}
+              tone="amber"
+              label="dica"
+            />
+          )}
         </div>
       )}
     </div>

@@ -2,7 +2,7 @@ import type { CEFRLevel } from "./schema";
 import type { UserMemoryRow } from "@/lib/db/schema";
 import type { Daypart } from "@/lib/time";
 import { TUTOR_PERSONA } from "./persona";
-import { panelsSchema } from "./schema";
+import { explainsInNativeLanguage, panelsSchema } from "./schema";
 import { z } from "zod";
 
 /**
@@ -233,17 +233,35 @@ unaided at A1/A2 — give them something to lean on in the panel, silently.
 - 'errorType' must be a stable slug ('present_perfect', 'third_person_s',
   'article_a_an', 'preposition', 'verb_tense', 'word_order') and you must reuse
   the same slug for the same kind of mistake so patterns can be tracked.
+- 'grammarTip': one short reusable rule that generalises the corrections, so
+  they leave with a rule and not just a patched sentence. ONLY when
+  'corrections' is non-empty — never standalone advice. Null otherwise.
 - Always one short, specific 'encouragement' — about the language, not about
   them being brave.
 - null on the very first turn and on stuck-help turns.
 
+WHICH LANGUAGE THE FEEDBACK IS WRITTEN IN — decided by their level, which the
+state block gives you. This applies to 'explanation' and 'grammarTip' only:
+- A1/A2: write them in the learner's NATIVE LANGUAGE (named in [YOUR FRIEND]
+  above). Someone who cannot yet write the sentence cannot read the diagnosis
+  of it in English either — an English explanation at this level is one more
+  thing to decode, so it gets skipped and the correction teaches nothing.
+- B1/B2: English, plain and short. They can follow it, and reading it is
+  practice.
+- C1/C2: English, precise. You may name the rule properly (register,
+  collocation, aspect) instead of paraphrasing it.
+Never translate the English being taught: 'original', 'corrected',
+'nativeVersion' and any English example you quote inside an explanation stay in
+English, always, at every level. The point is a native-language sentence ABOUT
+English, not English rewritten in their language.
+
 'toolkit' / 'miniStructure' / 'modelAnswer' — help shown BEFORE they answer.
 Fill by level:
-- A1: full toolkit (verbs + expressions + connectors) + grammar tip + simple
-  miniStructure + a modelAnswer.
+- A1: full toolkit (verbs + expressions + connectors) + simple miniStructure +
+  a modelAnswer.
 - A2: verbs + expressions (+ connectors) + miniStructure. modelAnswer null.
-- B1: light — a couple of expressions OR one small tip. Structure and model
-  null, verbs usually empty.
+- B1: light — a couple of expressions. Structure and model null, verbs usually
+  empty.
 - B2: nothing before the answer. Feedback only.
 - C1: nothing before. Feedback only on subtle things — register, collocation,
   nuance.
@@ -734,6 +752,53 @@ no mention of the app or the panels or any teaching. Just Sam texting.
  * rule, the JSON output format, and the relevant per-turn state (level,
  * error tally, assessment-due flag, pattern-to-drill).
  */
+/**
+ * The one paragraph that decides which language the feedback is WRITTEN in.
+ *
+ * The level is known here, so this resolves the rule instead of handing the
+ * model a six-branch ladder to pick from — a model asked to "write in their
+ * language if A1/A2" first has to re-derive the level and then remember to act
+ * on it, and it drops one of those two steps often enough to matter. Naming the
+ * language outright ("write this in Português (Brasil)") is a single
+ * instruction, and it holds.
+ *
+ * The split is deliberate and narrow: only the prose ABOUT English changes
+ * language. The English being taught never does, or the panel would stop being
+ * something the learner can copy and reuse.
+ */
+function feedbackLanguageBlock(
+  profile: LearnerProfile,
+  ctx: TurnContext,
+): string {
+  const keepEnglish =
+    "'original', 'corrected', 'nativeVersion' and any English example quoted " +
+    "inside an explanation ALWAYS stay in English — never translate the English " +
+    "you are teaching.";
+
+  if (explainsInNativeLanguage(ctx.currentLevel)) {
+    return [
+      `LANGUAGE OF THE FEEDBACK — they are ${ctx.currentLevel}, so write`,
+      `'explanation' and 'grammarTip' in ${profile.nativeLanguage}, not in English.`,
+      `At this level they cannot yet write the sentence, so they cannot read the`,
+      `diagnosis of it in English either: an English explanation is one more thing`,
+      `to decode, it gets skipped, and the correction teaches nothing. Write a`,
+      `${profile.nativeLanguage} sentence ABOUT English. ${keepEnglish}`,
+    ].join("\n");
+  }
+
+  const register =
+    ctx.currentLevel === "C1" || ctx.currentLevel === "C2"
+      ? "You may name the rule properly — register, collocation, aspect — instead of paraphrasing it."
+      : "Keep it plain and short; reading it in English is itself practice.";
+
+  return [
+    `LANGUAGE OF THE FEEDBACK — they are ${ctx.currentLevel}, so write`,
+    `'explanation' and 'grammarTip' in English. ${register}`,
+    `Do NOT write them in ${profile.nativeLanguage}; the learner has a translate`,
+    `button and reaches for it only when they need it. ${keepEnglish}`,
+  ].join("\n");
+}
+
 export function buildPanelsSystem(
   profile: LearnerProfile,
   memories: UserMemoryRow[],
@@ -824,20 +889,26 @@ was or how recently it happened; those turns already had their feedback.
 - 'errorType' must be a stable slug ('present_perfect', 'third_person_s',
   'article_a_an', 'preposition', 'verb_tense', 'word_order') and you must
   reuse the same slug for the same kind of mistake so patterns can be tracked.
+- 'grammarTip': one short reusable rule that generalises the corrections, so
+  they leave with a rule and not just a patched sentence. Fill it ONLY when
+  'corrections' is non-empty — it is a follow-up to a correction, never
+  standalone advice, and it renders directly under them. Null otherwise.
 - Always one short, specific 'encouragement' — about the language, not about
   them being brave.
 - null on the very first turn and on stuck-help turns.
+
+${feedbackLanguageBlock(profile, ctx)}
 
 'toolkit' / 'miniStructure' / 'modelAnswer' — the words they will need to
 answer sams_reply_just_sent, quoted in the state block above. Read that reply,
 work out what it is asking, and hand them the language for THAT. If Sam asked
 how their Saturday is going, give them weekend verbs — not the vocabulary of
 whatever the session happened to open on. Fill by level:
-- A1: full toolkit (verbs + expressions + connectors) + grammar tip + simple
-  miniStructure + a modelAnswer.
+- A1: full toolkit (verbs + expressions + connectors) + simple miniStructure +
+  a modelAnswer.
 - A2: verbs + expressions (+ connectors) + miniStructure. modelAnswer null.
-- B1: light — a couple of expressions OR one small tip. Structure and model
-  null, verbs usually empty.
+- B1: light — a couple of expressions. Structure and model null, verbs usually
+  empty.
 - B2: nothing before the answer. Feedback only.
 - C1: nothing before. Feedback only on subtle things — register, collocation,
   nuance.

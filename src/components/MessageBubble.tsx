@@ -1,10 +1,11 @@
 "use client";
 
 import { useCallback, useState } from "react";
-import type { CEFRLevel } from "@/lib/ai/schema";
+import type { CEFRLevel, Feedback, Toolkit } from "@/lib/ai/schema";
 import type { ClientMessage } from "@/lib/services/conversation";
 import { SurvivalKit } from "./SurvivalKit";
 import { FeedbackCard } from "./FeedbackCard";
+import { NativeVersionCard } from "./NativeVersionCard";
 import { PatternAlert } from "./PatternAlert";
 import { AssessmentCard } from "./AssessmentCard";
 import { TranslatableText } from "./TranslatableText";
@@ -46,6 +47,26 @@ function SpeakButton({ text }: { text: string }) {
   );
 }
 
+/**
+ * Read the grammar tip from wherever this particular turn happens to keep it.
+ *
+ * It moved from `toolkit.grammarTip` to `feedback.grammarTip` when it stopped
+ * being pre-answer advice and became a follow-up to a correction. But
+ * `messages.payload` is a jsonb column with a compile-time `$type<TeacherTurn>`
+ * cast and no runtime validation, so every row ever written keeps the shape it
+ * was written with — turns from before the move still carry the tip on the
+ * toolkit, where nothing looks for it any more.
+ *
+ * Reading both keys costs three lines and keeps old conversations intact; a
+ * backfill would mean a migration over the whole message table for a field that
+ * only affects scroll-back. Safe to delete once old sessions stop mattering.
+ */
+function withLegacyGrammarTip(feedback: Feedback, toolkit: Toolkit): Feedback {
+  if (feedback.grammarTip) return feedback;
+  const legacy = (toolkit as { grammarTip?: string | null }).grammarTip;
+  return legacy ? { ...feedback, grammarTip: legacy } : feedback;
+}
+
 export function MessageBubble({
   message,
   isLatestTeacher,
@@ -74,11 +95,21 @@ export function MessageBubble({
   }
 
   const payload = message.payload;
+  const feedback = payload?.feedback
+    ? withLegacyGrammarTip(payload.feedback, payload.toolkit)
+    : null;
 
   return (
     <div className="animate-bubble-in space-y-2">
-      {payload?.feedback && (
-        <FeedbackCard feedback={payload.feedback} nativeLanguage={nativeLanguage} />
+      {feedback && payload && (
+        <FeedbackCard
+          feedback={feedback}
+          level={payload.level}
+          nativeLanguage={nativeLanguage}
+        />
+      )}
+      {feedback && (
+        <NativeVersionCard feedback={feedback} nativeLanguage={nativeLanguage} />
       )}
       {payload?.detectedPattern && (
         <PatternAlert pattern={payload.detectedPattern} />
@@ -123,7 +154,6 @@ export function MessageBubble({
               miniStructure={payload.miniStructure}
               modelAnswer={payload.modelAnswer}
               defaultOpen={isLatestTeacher}
-              nativeLanguage={nativeLanguage}
             />
           )}
         </div>
