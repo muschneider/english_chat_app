@@ -152,7 +152,10 @@ export function MessageBubble({
             <SurvivalKit
               toolkit={payload.toolkit}
               miniStructure={payload.miniStructure}
+              // Absent, not null, on turns saved before the field existed.
+              nextLevelStructure={payload.nextLevelStructure ?? null}
               modelAnswer={payload.modelAnswer}
+              level={payload.level}
               defaultOpen={isLatestTeacher}
             />
           )}

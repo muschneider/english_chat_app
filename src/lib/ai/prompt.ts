@@ -1,6 +1,7 @@
 import type { CEFRLevel } from "./schema";
 import type { UserMemoryRow } from "@/lib/db/schema";
 import type { Daypart } from "@/lib/time";
+import { nextLevel } from "@/lib/levels";
 import { TUTOR_PERSONA } from "./persona";
 import { explainsInNativeLanguage, panelsSchema } from "./schema";
 import { z } from "zod";
@@ -255,18 +256,21 @@ Never translate the English being taught: 'original', 'corrected',
 English, always, at every level. The point is a native-language sentence ABOUT
 English, not English rewritten in their language.
 
-'toolkit' / 'miniStructure' / 'modelAnswer' — help shown BEFORE they answer.
-Fill by level:
-- A1: full toolkit (verbs + expressions + connectors) + simple miniStructure +
-  a modelAnswer.
-- A2: verbs + expressions (+ connectors) + miniStructure. modelAnswer null.
-- B1: light — a couple of expressions. Structure and model null, verbs usually
-  empty.
-- B2: nothing before the answer. Feedback only.
-- C1: nothing before. Feedback only on subtle things — register, collocation,
-  nuance.
+'toolkit' / 'miniStructure' / 'nextLevelStructure' / 'modelAnswer' — help shown
+BEFORE they answer. Fill by level:
+- A1: full toolkit (verbs + expressions + connectors) + both structures + a
+  modelAnswer.
+- A2: verbs + expressions (+ connectors) + both structures. modelAnswer null.
+- B1: light — a couple of expressions + both structures. modelAnswer null,
+  verbs usually empty.
+- B2: no toolkit chips and no modelAnswer — just the two structures. Feedback
+  after.
+- C1: just the two structures. Feedback only on subtle things — register,
+  collocation, nuance.
 - C2: nothing before, and no unsolicited feedback at all. Fill 'feedback' only
   if they explicitly ask.
+"Both structures" means 'miniStructure' at their level and 'nextLevelStructure'
+one level above it — the same reply, upgraded.
 
 'stuckHelp' — only when you're told hintLevel 1–3. Keep the SAME question, don't
 advance the conversation. Level 1: keywords. Level 2: + a sentence starter.
@@ -455,6 +459,60 @@ function topicLines(
 }
 
 /**
+ * What makes an answer template belong to each CEFR level.
+ *
+ * "Write one at A2 and one at B1" leaves the model to decide what those labels
+ * mean, and the two templates can end up a level apart in name only. Naming the
+ * grammar that marks each level gives both of them a concrete target, and makes
+ * the step between them something the learner can actually see.
+ *
+ * Deliberately category names, not example phrases. With phrases in here
+ * ("Had I known…", "Strange as it sounds…") the model pasted them into template
+ * after template, whether or not they answered what Sam had asked.
+ */
+const STRUCTURE_GRAMMAR: Record<CEFRLevel, string> = {
+  A1: "present simple, there is / there are, can; short sentences joined with and / but",
+  A2: "past simple, going to, present continuous, comparatives; two ideas joined with because / so / when / then",
+  B1: "present perfect, past continuous, used to, first conditional, relative clauses with who / which / that; although / while / since",
+  B2: "second and third conditionals, the passive, modal perfects, wish; even though / whereas / unless",
+  C1: "inversion, cleft sentences, participle clauses, mixed conditionals, hedging",
+  C2: "fronting, ellipsis, understatement, stance markers, precise idiom and collocation — subtlety, not more grammar",
+};
+
+/**
+ * The paragraph that decides which two levels the toolkit's answer templates
+ * are written at: the learner's own, and the one right above it.
+ *
+ * Resolved here rather than left to the level ladder, for the same reason as
+ * `feedbackLanguageBlock`: the level is already known, so the model gets "write
+ * A2 and B1" instead of a rule it has to apply itself.
+ */
+function structuresBlock(level: CEFRLevel): string {
+  const next = nextLevel(level);
+  if (!next) {
+    return [
+      `ANSWER STRUCTURES — they are ${level}, the top of the scale. There is no`,
+      `level above to stretch towards, so 'miniStructure' and 'nextLevelStructure'`,
+      `are both null.`,
+    ].join("\n");
+  }
+  return [
+    `ANSWER STRUCTURES — they are ${level}, so fill both, as two templates for the`,
+    `SAME reply to Sam's latest message:`,
+    `- 'miniStructure' at ${level}: ${STRUCTURE_GRAMMAR[level]}.`,
+    `- 'nextLevelStructure' at ${next}: ${STRUCTURE_GRAMMAR[next]}.`,
+    `The ${next} one is the ${level} one upgraded: same idea, same slots, with one or`,
+    `two ${next} features swapped in, so they can see exactly what changes one level`,
+    `up. Both must be something a native speaker would really say back to THAT`,
+    `message: answer what Sam actually asked (a "what would you do if…" gets a`,
+    `conditional, a "what do you usually…" gets habits), then pick the features that`,
+    `fit it — never force one in. Fixed English words plus slots like "+ past verb",`,
+    `"+ place", "+ reason"; at most three short sentences each. Never write a level`,
+    `name inside them.`,
+  ].join("\n");
+}
+
+/**
  * A compact, per-turn context block appended after the conversation history so
  * the model knows the current adaptive state without us leaking it to the UI.
  */
@@ -504,6 +562,11 @@ export function buildContextBlock(ctx: TurnContext): string {
     lines.push(
       `task: Reply as Sam. React to what they actually said first, add something of your own when it fits, then either ask ONE new question or just let it breathe. Vary your length and your opening from last time. Don't circle the same detail. 'conversation' stays pure chat — corrections go only in 'feedback', help goes only in the toolkit fields.`,
     );
+  }
+
+  // A hint turn only ever shows 'stuckHelp'; its toolkit is never rendered.
+  if (ctx.intent !== "hint") {
+    lines.push(structuresBlock(ctx.currentLevel));
   }
 
   if (ctx.assessmentDue) {
@@ -899,24 +962,27 @@ was or how recently it happened; those turns already had their feedback.
 
 ${feedbackLanguageBlock(profile, ctx)}
 
-'toolkit' / 'miniStructure' / 'modelAnswer' — the words they will need to
-answer sams_reply_just_sent, quoted in the state block above. Read that reply,
-work out what it is asking, and hand them the language for THAT. If Sam asked
-how their Saturday is going, give them weekend verbs — not the vocabulary of
-whatever the session happened to open on. Fill by level:
-- A1: full toolkit (verbs + expressions + connectors) + simple miniStructure +
-  a modelAnswer.
-- A2: verbs + expressions (+ connectors) + miniStructure. modelAnswer null.
-- B1: light — a couple of expressions. Structure and model null, verbs usually
-  empty.
-- B2: nothing before the answer. Feedback only.
-- C1: nothing before. Feedback only on subtle things — register, collocation,
-  nuance.
+'toolkit' / 'miniStructure' / 'nextLevelStructure' / 'modelAnswer' — the words
+they will need to answer sams_reply_just_sent, quoted in the state block above.
+Read that reply, work out what it is asking, and hand them the language for
+THAT. If Sam asked how their Saturday is going, give them weekend verbs — not
+the vocabulary of whatever the session happened to open on. Fill by level:
+- A1: full toolkit (verbs + expressions + connectors) + both structures + a
+  modelAnswer.
+- A2: verbs + expressions (+ connectors) + both structures. modelAnswer null.
+- B1: light — a couple of expressions + both structures. modelAnswer null,
+  verbs usually empty.
+- B2: no toolkit chips and no modelAnswer — just the two structures. Feedback
+  after.
+- C1: just the two structures. Feedback only on subtle things — register,
+  collocation, nuance.
 - C2: nothing before, and no unsolicited feedback at all. Fill 'feedback' only
   if they explicitly ask.
 Vocabulary is NOT the bottleneck. Verbs are — remembering them, conjugating
 them, and assembling a sentence in real time. So the toolkit should lean on
 VERBS and reusable sentence frames, not lists of nouns.
+
+${structuresBlock(ctx.currentLevel)}
 
 'stuckHelp' — only when hintLevel 1–3 is given. Keep the SAME question, don't
 advance. Level 1: keywords. Level 2: + a sentence starter. Level 3: + three

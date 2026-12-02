@@ -380,8 +380,14 @@ drizzle/                     # migrações SQL geradas
 
 ## Como as funcionalidades mapeiam no código
 
-- **Kit de sobrevivência / mini-estrutura / modelo de resposta** →
-  `SurvivalKit.tsx`, campos `toolkit`/`miniStructure`/`modelAnswer` do schema.
+- **Kit de sobrevivência / mini-estruturas / modelo de resposta** →
+  `SurvivalKit.tsx`, campos `toolkit`/`miniStructure`/`nextLevelStructure`/
+  `modelAnswer` do schema. De A1 a C1 o kit traz **duas estruturas de
+  resposta**: uma no nível atual do aluno e a mesma resposta **um nível acima**
+  (A2 → B1, B1 → B2…), para ele ver exatamente o que muda ao subir de nível. O
+  prompt nomeia os dois níveis do turno e a gramática típica de cada um
+  (`structuresBlock` em `prompt.ts`). Em C2 não há nível acima, então não há
+  estruturas.
 - **Níveis de ajuda adaptativos (A1–C2)** → `prompt.ts` (regras por nível) +
   `levels.ts` (drift de nível) + gating visual nos componentes.
   O modelo sugere `up`/`down`/`same` **a cada turno**, mas isso é só um *voto*:

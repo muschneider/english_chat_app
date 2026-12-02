@@ -18,6 +18,17 @@ export function shiftLevel(
 }
 
 /**
+ * The level right above `level`, or null at C2.
+ *
+ * Not `shiftLevel(level, "up")`: that clamps C2 to C2, which is right for the
+ * adaptive engine and wrong here — the toolkit's "next level" answer template
+ * needs to know there is nothing above C2, not be told to write C2 again.
+ */
+export function nextLevel(level: CEFRLevel): CEFRLevel | null {
+  return CEFR_LEVELS[levelIndex(level) + 1] ?? null;
+}
+
+/**
  * The learner's level must not swing on a single turn. The model emits
  * `suggestedLevelChange` every reply, and one good sentence is not evidence of
  * a whole CEFR level — acting on it directly used to let someone jump A1 → B1

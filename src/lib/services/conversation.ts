@@ -743,6 +743,7 @@ function neutralPanels(
       usefulConnectors: [],
     },
     miniStructure: null,
+    nextLevelStructure: null,
     modelAnswer: null,
     feedback: null,
     detectedPattern: null,
