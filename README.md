@@ -383,11 +383,18 @@ drizzle/                     # migrações SQL geradas
 - **Kit de sobrevivência / mini-estruturas / modelo de resposta** →
   `SurvivalKit.tsx`, campos `toolkit`/`miniStructure`/`nextLevelStructure`/
   `modelAnswer` do schema. De A1 a C1 o kit traz **duas estruturas de
-  resposta**: uma no nível atual do aluno e a mesma resposta **um nível acima**
-  (A2 → B1, B1 → B2…), para ele ver exatamente o que muda ao subir de nível. O
-  prompt nomeia os dois níveis do turno e a gramática típica de cada um
-  (`structuresBlock` em `prompt.ts`). Em C2 não há nível acima, então não há
-  estruturas.
+  resposta**: uma no nível atual do aluno e outra, diferente, **um nível acima**
+  (A2 → B1, B1 → B2…), cada uma combinando **pelo menos duas regras** do seu
+  nível — nunca a mesma frase com uma palavra trocada. O prompt nomeia os dois
+  níveis do turno e a gramática típica de cada um (`structuresBlock` em
+  `prompt.ts`). Em C2 não há nível acima, então não há estruturas.
+- **Perguntas com espaço** → para a resposta caber várias regras, a pergunta
+  precisa deixar espaço: um "sim/não" ou "X ou Y?" só rende uma frase num
+  tempo verbal. O Sam prefere perguntas abertas (o que aconteceu, antes vs.
+  agora, por quê, comparação, planos, hipóteses), varia o tipo a cada mensagem
+  e, para cada nível, privilegia as que puxam a gramática do nível atual e do
+  próximo (`QUESTION_ROOM` em `prompt.ts`) — descritas como conversa, nunca
+  como gramática, para ele continuar soando como amigo e não como professor.
 - **Níveis de ajuda adaptativos (A1–C2)** → `prompt.ts` (regras por nível) +
   `levels.ts` (drift de nível) + gating visual nos componentes.
   O modelo sugere `up`/`down`/`same` **a cada turno**, mas isso é só um *voto*:

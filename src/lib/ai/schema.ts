@@ -249,10 +249,10 @@ export const teacherTurnSchema = z.object({
     "The survival kit shown in the HELPFUL TOOLKIT panel (never in the chat). Fill richly for A1-A2, lighter for B1, and mostly empty arrays for B2+.",
   ),
   miniStructure: maybe(z.string()).describe(
-    "An answer template at the learner's CURRENT level: fixed English words plus slots, like 'I usually + verb... because + reason.' Provide for A1-C1, null for C2.",
+    "An answer template at the learner's CURRENT level that combines at least two different grammar rules of that level, so it never sits in one tense or one pattern: fixed English words plus slots like '+ past verb', '+ reason'. Provide for A1-C1, null for C2.",
   ),
   nextLevelStructure: maybe(z.string()).describe(
-    "The SAME answer template rewritten one CEFR level ABOVE the current one: same idea and slots, plus one or two features of that next level, so the learner sees what changes when they level up. Provide for A1-C1, null for C2 (there is no level above).",
+    "A DIFFERENT answer to the same message, one CEFR level ABOVE the current one: at least two rules of that next level that 'miniStructure' does not use, in its own sentence patterns — never the miniStructure frame with a word swapped. Provide for A1-C1, null for C2 (there is no level above).",
   ),
   modelAnswer: maybe(z.string()).describe(
     "A suggested full answer. ONLY for A1. Null for A2 and above.",

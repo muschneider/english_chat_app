@@ -15,9 +15,10 @@ import { LEVEL_META } from "@/lib/levelMeta";
  * mistake that has already been made, so it belongs with the corrections, in
  * `FeedbackCard`.
  *
- * From A1 to C1 the mini structures come in a pair: the reply at the learner's
- * level, and the same reply one level up — so the next level is something they
- * can see and try, not just a label in the header.
+ * From A1 to C1 the mini structures come in a pair: an answer built from the
+ * learner's level and a different one built from the level above, each
+ * combining several rules — so the next level is something they can see and
+ * try, not just a label in the header.
  */
 interface Props {
   toolkit: Toolkit;

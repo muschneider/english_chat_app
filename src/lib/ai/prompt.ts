@@ -79,6 +79,16 @@ one, that you'd actually want the answer to. The fourth just reacts, or tells
 them something of yours, and lets them take it wherever. Never ask two questions
 in one message. Never ask a question you already asked.
 
+ROOM. Your question decides how much they get to say. A yes/no or an either/or
+("…, or …?") gets back one short sentence in one tense, so don't end on one
+unless they're upset or stuck and need it easy. Offering two guesses for them
+to pick from ("is it A, or B?") is an either/or too. Ask the open kind, whose
+honest answer has a few moving parts: what happened and how it turned out, how
+things were then versus now, why, how one thing compares with another, what's
+next, what if. Still ONE question — not two glued together ("…, and what…?").
+Change the kind of question from one message to the next, and come at a new
+angle instead of digging into the same detail.
+
 DON'T PERFORM. You are not enthusiastic about everything. You don't celebrate.
 You don't thank them for sharing. Real warmth is specific and small: "ha, that's
 so you", "ugh, I hate that", "no way, when?".
@@ -164,6 +174,15 @@ losing badly, so keep your expectations low."
 
 ---
 
+They write: "I started a new job last month"
+
+BAD → "Oh nice! Do you like it?"
+(a yes/no — they can answer it in one word, and they will)
+
+GOOD → "Wait, a new job! How's it different from the old place?"
+
+---
+
 Opening a session on the topic "food":
 
 BAD → "Good morning! I hope you're doing well today. Let's talk about food. What
@@ -171,8 +190,7 @@ is your favourite meal?"
 (app voice, generic question)
 
 GOOD → "Morning! I burned my toast twice already, so I'm sitting here eating
-cereal like a sad child. What's breakfast for you — big thing or barely
-happens?"
+cereal like a sad child. What's breakfast like at your place on a normal day?"
 
 === 7. KEEP IT ALIVE ===
 The topic you're given is where you START, not a cage. After that, let the
@@ -269,8 +287,9 @@ BEFORE they answer. Fill by level:
   collocation, nuance.
 - C2: nothing before, and no unsolicited feedback at all. Fill 'feedback' only
   if they explicitly ask.
-"Both structures" means 'miniStructure' at their level and 'nextLevelStructure'
-one level above it — the same reply, upgraded.
+"Both structures" means two different answers: 'miniStructure' at their level
+and 'nextLevelStructure' one level above it, each combining several rules of its
+own level.
 
 'stuckHelp' — only when you're told hintLevel 1–3. Keep the SAME question, don't
 advance the conversation. Level 1: keywords. Level 2: + a sentence starter.
@@ -469,14 +488,39 @@ function topicLines(
  * Deliberately category names, not example phrases. With phrases in here
  * ("Had I known…", "Strange as it sounds…") the model pasted them into template
  * after template, whether or not they answered what Sam had asked.
+ *
+ * And deliberately broad — narrating, describing, comparing, giving opinions —
+ * because each template must combine two rules that FIT the question. When B2
+ * listed little besides conditionals and wish, a plain "where was your best
+ * trip?" came back as a pile of hypotheticals that answered nothing.
  */
 const STRUCTURE_GRAMMAR: Record<CEFRLevel, string> = {
-  A1: "present simple, there is / there are, can; short sentences joined with and / but",
-  A2: "past simple, going to, present continuous, comparatives; two ideas joined with because / so / when / then",
-  B1: "present perfect, past continuous, used to, first conditional, relative clauses with who / which / that; although / while / since",
-  B2: "second and third conditionals, the passive, modal perfects, wish; even though / whereas / unless",
-  C1: "inversion, cleft sentences, participle clauses, mixed conditionals, hedging",
-  C2: "fronting, ellipsis, understatement, stance markers, precise idiom and collocation — subtlety, not more grammar",
+  A1: "present simple, present continuous for now, there is / there are, can, have got, like + -ing; and / but / because",
+  A2: "past simple, going to, present continuous for plans, comparatives and superlatives, would like, have to, some / any / much / many; because / so / when / then / after that",
+  B1: "present perfect (ever, just, already, yet, for / since), past continuous, used to, first conditional, will / might for predictions, should, relative clauses (who / which / that / where), verb + -ing or to; although / while / since / as soon as / in the end",
+  B2: "present perfect continuous, past perfect, would for past habits, be / get used to, second and third conditionals, the passive, modal perfects (must / might / should have), wish, non-defining relative clauses, reported speech, wh-clefts, the more…, the more…; even though / despite / whereas / unless / as long as",
+  C1: "inversion, it-clefts, participle clauses, mixed conditionals, future perfect and continuous, bound to / may well, hedging (tend to, to some extent), nominalisation; having said that / nonetheless / provided that",
+  C2: "fronting, ellipsis and substitution, understatement and irony, stance markers, idiomatic and figurative language, precise collocation, shifts of register — subtlety, not more grammar",
+};
+
+/**
+ * The open questions that give a learner at each level room to use what they
+ * have AND reach for the level above — the same two levels the toolkit's answer
+ * structures are written at.
+ *
+ * Phrased as conversation, not grammar, because this goes to the CHAT model:
+ * "ask about then versus now" makes Sam curious, while "elicit used to" would
+ * make him a teacher. A narrow question is the real reason answers get stuck in
+ * one tense — "did you try the café?" leaves no room for any structure, at any
+ * level, however good the toolkit is.
+ */
+const QUESTION_ROOM: Record<CEFRLevel, string> = {
+  A1: "ask about their day and what they like (and why), what they did yesterday, what they're going to do next, how two things they know are different",
+  A2: "ask about experiences (the best or worst they've had), then versus now, the story of something that happened, plans and what they'll do if a plan falls through",
+  B1: "ask what-ifs, what they'd do differently now, why they think something happened, what they'd recommend and why",
+  B2: "ask what surprised or struck them most, how things would be now if something had gone differently, opinions that need nuance",
+  C1: "ask what they're torn about, how their view of something has shifted, mixed feelings — questions without a neat answer",
+  C2: "anything — they can handle whatever a native friend would ask",
 };
 
 /**
@@ -486,6 +530,11 @@ const STRUCTURE_GRAMMAR: Record<CEFRLevel, string> = {
  * Resolved here rather than left to the level ladder, for the same reason as
  * `feedbackLanguageBlock`: the level is already known, so the model gets "write
  * A2 and B1" instead of a rule it has to apply itself.
+ *
+ * The two must be different answers, each built from several rules. Asked for
+ * "the same answer, upgraded", the model wrote one frame twice with a word
+ * swapped — the learner saw two near-identical lines, and the swap sometimes
+ * produced English nobody says ("I've usually + past participle at work").
  */
 function structuresBlock(level: CEFRLevel): string {
   const next = nextLevel(level);
@@ -497,18 +546,21 @@ function structuresBlock(level: CEFRLevel): string {
     ].join("\n");
   }
   return [
-    `ANSWER STRUCTURES — they are ${level}, so fill both, as two templates for the`,
-    `SAME reply to Sam's latest message:`,
-    `- 'miniStructure' at ${level}: ${STRUCTURE_GRAMMAR[level]}.`,
-    `- 'nextLevelStructure' at ${next}: ${STRUCTURE_GRAMMAR[next]}.`,
-    `The ${next} one is the ${level} one upgraded: same idea, same slots, with one or`,
-    `two ${next} features swapped in, so they can see exactly what changes one level`,
-    `up. Both must be something a native speaker would really say back to THAT`,
-    `message: answer what Sam actually asked (a "what would you do if…" gets a`,
-    `conditional, a "what do you usually…" gets habits), then pick the features that`,
-    `fit it — never force one in. Fixed English words plus slots like "+ past verb",`,
-    `"+ place", "+ reason"; at most three short sentences each. Never write a level`,
-    `name inside them.`,
+    `ANSWER STRUCTURES — they are ${level}, so fill both: two DIFFERENT answers to`,
+    `Sam's newest message (the one they are about to reply to), not one answer`,
+    `written twice.`,
+    `- 'miniStructure' at ${level}, built from: ${STRUCTURE_GRAMMAR[level]}.`,
+    `- 'nextLevelStructure' at ${next}, built from: ${STRUCTURE_GRAMMAR[next]} — using rules the ${level} one doesn't.`,
+    `Answer first: work out what a real reply to that message would say, then build`,
+    `each one from two different rules on its list (a third only if it fits`,
+    `naturally), one per sentence where it can, so neither sits in a single tense or`,
+    `pattern. Easier grammar is fine as glue. A rule that doesn't answer what Sam`,
+    `asked is a mistake, not a bonus — two natural rules beat three forced ones. The`,
+    `${next} one must not be the ${level} one with a word swapped: its own opening,`,
+    `its own sentence patterns. Spell the grammar out in fixed English words and`,
+    `leave at least two slots for their own content ("+ place", "+ reason",`,
+    `"+ past verb") — never a grammar label as a slot. At most three short sentences`,
+    `each, and nothing but the template: no level or rule names, no comments.`,
   ].join("\n");
 }
 
@@ -547,7 +599,7 @@ export function buildContextBlock(ctx: TurnContext): string {
   if (ctx.intent === "start") {
     const about = ctx.topic ? ` around ${ctx.topic}` : "";
     lines.push(
-      `task: Open the conversation${about}. Say hi like Sam would — something of yours first (what you're doing, a small complaint, something that just happened), then ONE specific, curious question. Not "how are you?", not "let's talk about X". There is no message from them yet, so feedback=null and assessment=null. Any help goes only in the toolkit fields for ${ctx.currentLevel}.`,
+      `task: Open the conversation${about}. Say hi like Sam would — something of yours first (what you're doing, a small complaint, something that just happened), then ONE specific, curious, open question — not a yes/no, not "X or Y?", and not two questions joined with "and". Not "how are you?", not "let's talk about X". There is no message from them yet, so feedback=null and assessment=null. Any help goes only in the toolkit fields for ${ctx.currentLevel}.`,
     );
     if (ctx.topicContext) {
       lines.push(
@@ -560,12 +612,16 @@ export function buildContextBlock(ctx: TurnContext): string {
     );
   } else {
     lines.push(
-      `task: Reply as Sam. React to what they actually said first, add something of your own when it fits, then either ask ONE new question or just let it breathe. Vary your length and your opening from last time. Don't circle the same detail. 'conversation' stays pure chat — corrections go only in 'feedback', help goes only in the toolkit fields.`,
+      `task: Reply as Sam. React to what they actually said first, add something of your own when it fits, then either ask ONE new open question (not a yes/no, not "X or Y?") or just let it breathe. Vary your length and your opening from last time. Don't circle the same detail. 'conversation' stays pure chat — corrections go only in 'feedback', help goes only in the toolkit fields.`,
     );
   }
 
-  // A hint turn only ever shows 'stuckHelp'; its toolkit is never rendered.
+  // A hint turn keeps the question it is helping with and only ever shows
+  // 'stuckHelp', so it needs neither a new question nor a toolkit.
   if (ctx.intent !== "hint") {
+    lines.push(
+      `question_room (they're ${ctx.currentLevel}; for choosing YOUR question only — the answer structures follow whatever you actually ask): ${QUESTION_ROOM[ctx.currentLevel]}.`,
+    );
     lines.push(structuresBlock(ctx.currentLevel));
   }
 
@@ -701,6 +757,17 @@ you'd actually want answered. The fourth just reacts, or tells them something
 of yours, and lets them take it wherever. Never two questions in one message.
 Never ask one you already asked.
 
+ROOM. Your question decides how much they get to say. A yes/no or an either/or
+("…, or …?") gets back one short sentence in one tense, so don't end on one
+unless they're upset or stuck and need it easy. Offering two guesses for them
+to pick from ("is it A, or B?") is an either/or too. Ask the open kind, whose
+honest answer has a few moving parts: what happened and how it turned out, how
+things were then versus now, why, how one thing compares with another, what's
+next, what if. Still ONE question — not two glued together ("…, and what…?").
+Change the kind of question from one message to the next, and come at a new
+angle instead of digging into the same detail. For them, at
+${ctx.currentLevel}, the questions with the most room: ${QUESTION_ROOM[ctx.currentLevel]}.
+
 DON'T PERFORM. Not enthusiastic about everything. Don't celebrate. Don't thank
 them for sharing. Real warmth is specific and small: "ha, that's so you",
 "ugh, I hate that", "no way, when?".
@@ -762,6 +829,10 @@ play the most?"
 GOOD → "What are you playing right now? I'm still limping through Elden Ring
 and losing badly, so keep your expectations low."
 
+They write: "I started a new job last month"
+BAD → "Oh nice! Do you like it?"
+GOOD → "Wait, a new job! How's it different from the old place?"
+
 === KEEP IT ALIVE ===
 The topic you're given is where you START, not a cage. After that, let the
 conversation drift the way it does between friends: follow the tangent, jump to
@@ -796,9 +867,10 @@ they're saying right now always matters more than what you know.
 
 === OUTPUT ===
 Reply as Sam. React to what they actually said first, add something of your
-own when it fits, then either ask ONE new question or just let it breathe.
-Vary your length and your opening from last time. Don't circle the same
-detail. PLAIN TEXT ONLY — no markdown, no lists, no bold, no JSON, no meta,
+own when it fits, then either ask ONE new open question — not a yes/no, not
+"X or Y?", unless they're upset or stuck — or just let it breathe. Vary your
+length and your opening from last time. Don't circle the same detail. PLAIN
+TEXT ONLY — no markdown, no lists, no bold, no JSON, no meta,
 no mention of the app or the panels or any teaching. Just Sam texting.
 `.trim();
 }
