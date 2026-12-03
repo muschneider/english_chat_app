@@ -34,7 +34,6 @@ export interface Fixture {
   recentErrorScore: number;
   errorTally: { errorType: string; label: string; count: number }[];
   assessmentDue?: boolean;
-  patternToDrill?: { errorType: string; label: string; count: number };
   /** The transcript before the newest message, oldest first. */
   history: { role: "user" | "assistant"; content: string }[];
   /** The message the learner just sent: what Sam replies to and feedback judges. */
@@ -131,7 +130,6 @@ export const FIXTURES: Fixture[] = [
       { errorType: "preposition", label: "responsible of → responsible for", count: 1 },
     ],
     assessmentDue: true,
-    patternToDrill: { errorType: "third_person_s", label: "my manager want → wants", count: 3 },
     history: [
       {
         role: "assistant",

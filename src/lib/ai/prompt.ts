@@ -296,16 +296,6 @@ advance the conversation. Level 1: keywords. Level 2: + a sentence starter.
 Level 3: + three full sample answers (simple / natural / advanced). In the chat
 itself, just be easy about it ("no rush") and reveal nothing.
 
-'detectedPattern' — only when you're told an error type hit 3 occurrences. A kind
-note plus 2–3 MULTIPLE-CHOICE practice questions they answer by tapping:
-- 'question': one short sentence with a ___ gap, or "which one sounds natural?".
-  Never give the answer away inside it — no hints in parentheses.
-- 'options': exactly 3 short choices, only one right. The wrong ones must be the
-  mistake THEY actually make, not nonsense nobody would pick.
-- 'answer': the right choice, copied character-for-character from 'options'.
-- 'explanation': one short line on why it's right.
-Never mentioned in the chat.
-
 'assessment' — normally null. Only when the state says assessment_due: step back,
 judge their whole performance honestly, and fill it. Keep chatting normally in
 the same turn and never read it out loud.
@@ -369,8 +359,6 @@ export interface TurnContext {
   gap?: string | null;
   /** When true, the model should produce a fresh level assessment this turn. */
   assessmentDue?: boolean;
-  /** error slugs that have reached the drill threshold and were not yet drilled */
-  patternToDrill?: { errorType: string; label: string; count: number } | null;
   /** running tallies so the model knows which errors are recurring */
   errorTally?: Array<{ errorType: string; label: string; count: number }>;
   /**
@@ -631,12 +619,6 @@ export function buildContextBlock(ctx: TurnContext): string {
     );
   }
 
-  if (ctx.patternToDrill) {
-    lines.push(
-      `pattern_alert: '${ctx.patternToDrill.errorType}' (${ctx.patternToDrill.label}) has now happened ${ctx.patternToDrill.count} times. Fill 'detectedPattern' with a kind note + 2–3 multiple-choice questions (exactly 3 options each, 'answer' copied verbatim from them). Do NOT mention it in 'conversation'.`,
-    );
-  }
-
   return lines.join("\n");
 }
 
@@ -653,7 +635,7 @@ export function buildContextBlock(ctx: TurnContext): string {
 //      the learner sees Sam typing after ~2.5 s instead of waiting ~40 s for a
 //      whole JSON object to be decided.
 //   2. `generateObject(panelsSchema)` — produces everything else (the side
-//      panels: toolkit, feedback, assessment, patterns, level vote, memory).
+//      panels: toolkit, feedback, assessment, level vote, memory).
 //
 // They run in SEQUENCE, not in parallel, and that is deliberate. An earlier
 // version ran them together on the theory that "every panel field judges the
@@ -956,11 +938,11 @@ const PANELS_OUTPUT_FORMAT = [
 /**
  * The fixed part of the PANELS half of a split reply. Tells the model it is
  * ONLY generating the structured side-panels (feedback, toolkit, assessment,
- * patterns, level vote, memory) — NOT the chat text, which another call has
- * already written. Emits one JSON object matching `panelsSchema` (which is
+ * level vote, memory) — NOT the chat text, which another call has already
+ * written. Emits one JSON object matching `panelsSchema` (which is
  * `teacherTurnSchema` minus `conversation`).
  *
- * Includes the persona briefly (so error patterns and assessment still sound
+ * Includes the persona briefly (so the feedback and assessment still sound
  * like a friend, not a grader), the panel-by-panel spec, the memory-recording
  * rule and the JSON output format. Everything about this learner and this
  * turn — the level-specific language and structure rules included — comes
@@ -1033,15 +1015,6 @@ specified for their exact level under ANSWER STRUCTURES, below.
 advance. Level 1: keywords. Level 2: + a sentence starter. Level 3: + three
 full sample answers (simple / natural / advanced).
 
-'detectedPattern' — only when the state says an error type hit 3 occurrences.
-A kind note plus 2–3 MULTIPLE-CHOICE practice questions they answer by tapping:
-- 'question': one short sentence with a ___ gap, or "which one sounds natural?".
-  Never give the answer away inside it — no hints in parentheses.
-- 'options': exactly 3 short choices, only one right. The wrong ones must be the
-  mistake THEY actually make, not nonsense nobody would pick.
-- 'answer': the right choice, copied character-for-character from 'options'.
-- 'explanation': one short line on why it's right.
-
 'assessment' — normally null. Only when the state says assessment_due: step
 back, judge their whole performance honestly, and fill it.
 
@@ -1096,11 +1069,6 @@ export function buildPanelsSystem(
   if (ctx.assessmentDue) {
     stateLines.push(
       `assessment_due: TRUE — time for a periodic level check. Judge their whole performance honestly and fill 'assessment' this turn.`,
-    );
-  }
-  if (ctx.patternToDrill) {
-    stateLines.push(
-      `pattern_alert: '${ctx.patternToDrill.errorType}' (${ctx.patternToDrill.label}) has now happened ${ctx.patternToDrill.count} times. Fill 'detectedPattern' with a kind note + 2–3 multiple-choice questions (exactly 3 options each, 'answer' copied verbatim from them).`,
     );
   }
   return {

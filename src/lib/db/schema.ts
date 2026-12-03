@@ -9,7 +9,7 @@ import {
   index,
   unique,
 } from "drizzle-orm/pg-core";
-import type { TeacherTurn, CEFRLevel, PatternDrill } from "@/lib/ai/schema";
+import type { TeacherTurn, CEFRLevel } from "@/lib/ai/schema";
 import { DEFAULT_LANGUAGE } from "@/lib/languages";
 
 export type UserRole = "admin" | "user";
@@ -169,7 +169,7 @@ export const userMemories = pgTable(
 /**
  * Every message exchanged. User messages store plain text in `content`.
  * Teacher messages ALSO store the full structured payload (toolkit, feedback,
- * mini-structure, model answer, detected pattern, level) in `payload`.
+ * mini-structure, model answer, level) in `payload`.
  */
 export const messages = pgTable(
   "messages",
@@ -190,8 +190,8 @@ export const messages = pgTable(
 );
 
 /**
- * Recurring error tracker. When the same `errorType` reaches 3 occurrences,
- * the teacher pauses to run a short targeted drill.
+ * Recurring error tracker: how many times each `errorType` has come up in a
+ * conversation. Fed back to the model as `error_tally`.
  */
 export const errorPatterns = pgTable(
   "error_patterns",
@@ -203,6 +203,7 @@ export const errorPatterns = pgTable(
     errorType: varchar("error_type", { length: 64 }).notNull(),
     label: text("label").notNull(),
     count: integer("count").default(1).notNull(),
+    // Only ever written by the removed "I noticed a pattern" drill.
     drilledAt: timestamp("drilled_at", { withTimezone: true }),
     lastSeenAt: timestamp("last_seen_at", { withTimezone: true })
       .defaultNow()
@@ -215,17 +216,15 @@ export const errorPatterns = pgTable(
 );
 
 /**
- * A permanent log of every "I noticed a pattern" the tutor has ever raised.
+ * Every alert the removed "I noticed a pattern" feature ever raised.
  *
- * `error_patterns` above is a live counter — it resets the moment a pattern is
- * drilled and it dies with its conversation. This table is the opposite: it is
- * the learner's own record of what keeps tripping them up, which is only useful
- * if it outlives the chat it came from. So it hangs off the USER, and
- * `session_id` / `message_id` are deliberately plain uuid columns rather than
- * foreign keys: `TRUNCATE ... CASCADE` (see scripts/reset-conversations.ts)
- * empties every table that references the truncated one regardless of its
- * ON DELETE rule, and wiping conversations must never erase what they taught.
- * The two ids stay purely as provenance.
+ * Nothing reads or writes it any more. It stays declared so that dropping it,
+ * and the data in it, is a deliberate migration of its own rather than
+ * something `drizzle-kit generate` slips into the next unrelated one.
+ *
+ * `session_id` / `message_id` are plain uuid columns rather than foreign keys,
+ * so `TRUNCATE ... CASCADE` (see scripts/reset-conversations.ts) never reaches
+ * this table.
  */
 export const detectedPatterns = pgTable(
   "detected_patterns",
@@ -238,10 +237,10 @@ export const detectedPatterns = pgTable(
     sessionId: uuid("session_id"),
     messageId: uuid("message_id"),
     errorType: varchar("error_type", { length: 64 }).notNull(),
-    /** The tutor's friendly explanation, exactly as shown in the chat panel. */
+    /** The tutor's explanation, as it was shown in the chat. */
     message: text("message").notNull(),
-    /** The multiple-choice practice questions, replayable at any time. */
-    drills: jsonb("drills").$type<PatternDrill[]>().default([]).notNull(),
+    /** The multiple-choice practice questions that came with it. */
+    drills: jsonb("drills").$type<unknown[]>().default([]).notNull(),
     createdAt: timestamp("created_at", { withTimezone: true })
       .defaultNow()
       .notNull(),

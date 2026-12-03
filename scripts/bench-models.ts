@@ -163,7 +163,6 @@ function replyContext(fx: Fixture): TurnContext {
     gap: null,
     assessmentDue: fx.assessmentDue ?? false,
     errorTally: fx.errorTally,
-    patternToDrill: fx.patternToDrill ?? null,
     learnerMessage: fx.learnerMessage,
   };
 }
@@ -396,10 +395,6 @@ function panelsChecks(p: Panels, fx: Fixture) {
   const native = fx.level === "A1" || fx.level === "A2";
   const prose = [...corrections.map((c) => c.explanation), p.feedback?.grammarTip ?? ""].join(" ");
   const lang = prose.trim() ? proseLanguage(prose) : "?";
-  const drills = p.detectedPattern?.drills ?? [];
-  const drillsOk =
-    drills.length >= 2 &&
-    drills.every((d) => d.options.length === 3 && d.options.some((o) => norm(o) === norm(d.answer)));
   return {
     corrections: corrections.length,
     recall: fx.expected.length ? caught.length / fx.expected.length : null,
@@ -414,7 +409,6 @@ function panelsChecks(p: Panels, fx: Fixture) {
     modelAnswerOk: fx.level === "A1" ? !!p.modelAnswer : !p.modelAnswer,
     toolkitChips: p.toolkit.usefulVerbs.length + p.toolkit.usefulExpressions.length + p.toolkit.usefulConnectors.length,
     assessmentOk: fx.assessmentDue ? !!p.assessment : null,
-    patternOk: fx.patternToDrill ? !!p.detectedPattern && drillsOk : null,
     memoryUpdates: p.memoryUpdates.length,
   };
 }
@@ -516,7 +510,6 @@ function panelsView(p: Panels) {
     miniStructure: p.miniStructure,
     nextLevelStructure: p.nextLevelStructure,
     modelAnswer: p.modelAnswer,
-    detectedPattern: p.detectedPattern,
     assessment: p.assessment,
     memoryUpdates: p.memoryUpdates,
   };
@@ -537,7 +530,7 @@ function panelsPrompt(fx: Fixture, a: Panels, b: Panels): string {
     `2. Explanations: accurate and easy to follow, written in ${native ? "Brazilian Portuguese (English examples stay in English)" : "plain English"}.`,
     "3. The natural version sounds like a native speaker and keeps the learner's meaning.",
     "4. Toolkit and the two answer structures genuinely help answer Sam's reply, at the learner's level and one level above.",
-    "5. When present: the assessment is fair to the whole conversation; each pattern drill has exactly one right option.",
+    "5. When present: the assessment is fair to the whole conversation.",
     "",
     `OUTPUT A:\n${JSON.stringify(panelsView(a), null, 1)}`,
     "",
@@ -689,7 +682,6 @@ function report(labels: string[]) {
           `structures ${rate(checks.map((c) => c.structuresOk))}`,
           `modelAnswer ${rate(checks.map((c) => c.modelAnswerOk))}`,
           `assessment ${rate(checks.map((c) => c.assessmentOk))}`,
-          `drills ${rate(checks.map((c) => c.patternOk))}`,
           `cost/call ${usd(avg(panels.map((x) => x.calls.reduce((s, c) => s + (c.cost ?? 0), 0))))}`,
           `list ${usd(avg(panels.map((x) => listCost(r, x.calls))))}`,
           `in ${avg(panels.flatMap((x) => x.calls.map((c) => c.inputTokens ?? 0))).toFixed(0)}tok`,

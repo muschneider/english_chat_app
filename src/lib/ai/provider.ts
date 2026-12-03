@@ -15,8 +15,8 @@ import {
  *                  toolkit, answer structures, memory, level vote). Accuracy and
  *                  valid JSON — and speed again, since the input box stays
  *                  disabled until it ends.
- * - `panelsDeep` — the same call on the ~1-in-6 turns that also carry a CEFR
- *                  assessment or a pattern drill: rarer, higher stakes.
+ * - `panelsDeep` — the same call on the 1-in-6 turns that also carry a CEFR
+ *                  assessment: rarer, higher stakes.
  * - `turn`       — `start` and `hint`: one call writing the chat line and the
  *                  panels together as a single JSON object.
  * - `translate`  — the on-demand translate button. Short and trivial.

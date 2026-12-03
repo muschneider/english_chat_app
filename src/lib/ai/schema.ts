@@ -170,53 +170,6 @@ export const stuckHelpSchema = maybe(
 );
 export type StuckHelp = z.infer<typeof stuckHelpSchema>;
 
-/**
- * One multiple-choice practice question attached to a detected pattern.
- *
- * The learner picks an option and is corrected on the spot, so `answer` must be
- * one of `options` — copied character-for-character. Matching by text rather
- * than by an index is deliberate: models are reliable at repeating a string
- * they just wrote and unreliable at counting array positions. The UI still
- * compares leniently (case/punctuation-insensitive) and degrades a drill it
- * cannot grade into plain reading material rather than showing a broken quiz.
- */
-export const patternDrillSchema = z.object({
-  question: z
-    .string()
-    .describe(
-      "A short practice question about exactly this mistake — a sentence with a ___ gap, or a 'which one sounds natural?' choice. NEVER reveal the answer inside the question (no hints in parentheses).",
-    ),
-  options: maybeList(z.string()).describe(
-    "EXACTLY 3 short answer options, only one correct. The wrong ones must be the mistakes this learner actually makes — plausible, never silly.",
-  ),
-  answer: z
-    .string()
-    .describe(
-      "The correct option, copied character-for-character from 'options'. It must match one of them exactly.",
-    ),
-  explanation: z
-    .string()
-    .default("")
-    .describe("One short line explaining why that option is the right one."),
-});
-export type PatternDrill = z.infer<typeof patternDrillSchema>;
-
-/** Triggered when the same error type reaches 3 occurrences. */
-export const detectedPatternSchema = maybe(
-  z.object({
-    errorType: z.string(),
-    message: z
-      .string()
-      .describe(
-        "Friendly 'I noticed a pattern' explanation of the recurring mistake. Shown in its OWN panel — never inside 'conversation'.",
-      ),
-    drills: maybeList(patternDrillSchema).describe(
-      "2-3 multiple-choice practice questions targeting exactly this point. Shown in the pattern panel, not the chat.",
-    ),
-  }),
-);
-export type DetectedPattern = z.infer<typeof detectedPatternSchema>;
-
 /** The full structured teacher turn returned by the model. */
 export const teacherTurnSchema = z.object({
   conversation: z
@@ -260,9 +213,6 @@ export const teacherTurnSchema = z.object({
   feedback: maybe(feedbackSchema).describe(
     "Correction of the learner's PREVIOUS message, split across two panels: FEEDBACK (corrections + grammarTip) and LIKE A NATIVE (nativeVersion + encouragement). Never inside 'conversation'. Null on the very first turn (no message yet) and when the turn is a stuck-help response.",
   ),
-  detectedPattern: detectedPatternSchema.describe(
-    "Set only when the same error type has now happened 3 times. Otherwise null.",
-  ),
   stuckHelp: stuckHelpSchema.describe(
     "Set ONLY when the learner asked for help / is stuck. When set, do NOT ask a new question; keep the same current question.",
   ),
@@ -294,7 +244,7 @@ export type TeacherTurn = z.infer<typeof teacherTurnSchema>;
  *
  *   1. `streamText` — produces `conversation` (free text, streams immediately).
  *   2. `generateObject(panelsSchema)` — produces everything else (the side
- *      panels: toolkit, feedback, assessment, patterns, level vote, memory).
+ *      panels: toolkit, feedback, assessment, level vote, memory).
  *
  * Each panel field judges the learner's PAST messages (already in `history`),
  * never the new reply text, so it's safe to generate them in parallel with the

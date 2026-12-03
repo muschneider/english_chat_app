@@ -245,9 +245,9 @@ export function repairModelJson({ text }: { text: string }): Promise<string | nu
 
 const CALL_OPTIONS = {
   // The structured turn can be large: on a single turn the model may emit
-  // conversation + full A1 toolkit + feedback + a periodic assessment + a
-  // detectedPattern. At 1800 the JSON was getting truncated (finishReason
-  // 'length' → unparseable object). And the cap covers the model's thinking
+  // conversation + full A1 toolkit + feedback + a periodic assessment. At
+  // 1800 the JSON was getting truncated (finishReason 'length' → unparseable
+  // object). And the cap covers the model's thinking
   // too, not just the JSON — 4096 was enough at `medium` on gpt-5.6-luna, but
   // a model that thinks longer would run out mid-object. Give it comfortable
   // headroom; the model still stops as soon as the object is complete, so
@@ -421,7 +421,7 @@ export async function streamTeacherChat(
 
 /**
  * Generate only the structured side-panels (feedback / toolkit / assessment /
- * patterns / level vote / memory) as one JSON object. The chat text is
+ * level vote / memory) as one JSON object. The chat text is
  * produced by a parallel `streamTeacherChat` call. Resolves to the validated
  * `Panels` object once the model finishes.
  */
@@ -430,11 +430,9 @@ export async function generateTeacherPanels(
   options: ModelCallOptions = {},
 ): Promise<Panels> {
   const { history, context, profile, memories } = args;
-  // A CEFR assessment and a pattern drill are the panel fields that judge the
-  // most and come up the least (about one turn in six), so those turns get
-  // their own route.
-  const task: ModelTask =
-    context.assessmentDue || context.patternToDrill ? "panelsDeep" : "panels";
+  // A CEFR assessment is the panel field that judges the most and comes up the
+  // least (one turn in six), so those turns get their own route.
+  const task: ModelTask = context.assessmentDue ? "panelsDeep" : "panels";
   const system = buildPanelsSystem(profile, memories, context);
 
   // The panels call receives the SAME history (with the new user message

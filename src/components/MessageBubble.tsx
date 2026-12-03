@@ -6,7 +6,6 @@ import type { ClientMessage } from "@/lib/services/conversation";
 import { SurvivalKit } from "./SurvivalKit";
 import { FeedbackCard } from "./FeedbackCard";
 import { NativeVersionCard } from "./NativeVersionCard";
-import { PatternAlert } from "./PatternAlert";
 import { AssessmentCard } from "./AssessmentCard";
 import { TranslatableText } from "./TranslatableText";
 import { TUTOR_PERSONA } from "@/lib/ai/persona";
@@ -110,9 +109,6 @@ export function MessageBubble({
       )}
       {feedback && (
         <NativeVersionCard feedback={feedback} nativeLanguage={nativeLanguage} />
-      )}
-      {payload?.detectedPattern && (
-        <PatternAlert pattern={payload.detectedPattern} />
       )}
       {payload?.assessment && (
         <AssessmentCard

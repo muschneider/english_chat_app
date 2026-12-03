@@ -22,7 +22,6 @@ import {
 import type { CEFRLevel, MemoryUpdate, Panels, TeacherTurn } from "@/lib/ai/schema";
 import type { DeepPartial } from "@/lib/ai/types";
 import type { LearnerProfile, TurnContext } from "@/lib/ai/prompt";
-import { recordDetectedPattern } from "@/lib/services/patterns";
 import { applyLevelSignal, nextErrorScore } from "@/lib/levels";
 import { getLanguage } from "@/lib/languages";
 import { describeGap, type Daypart, type Weekday } from "@/lib/time";
@@ -47,7 +46,6 @@ const HISTORY_LIMIT = 24;
  * full window.
  */
 const PANELS_HISTORY_LIMIT = 8;
-const PATTERN_THRESHOLD = 3;
 /** Run a fresh level assessment every N learner replies. */
 const ASSESSMENT_INTERVAL = 6;
 /** Cap on how many durable facts we inject into the prompt each turn. */
@@ -144,7 +142,6 @@ async function loadTurnInputs(sessionId: string, userId: string) {
     user,
     memories,
     recentRows,
-    tally,
     profile: toProfile(user),
     history: toHistory(recentRows),
     // Measured BEFORE this turn's message is appended, so it describes the
@@ -412,9 +409,8 @@ export interface AdvanceResult {
 
 /**
  * Persist a completed teacher turn for a "reply" intent: writes the message,
- * updates error-pattern tallies, durable memories, the drilled-pattern
- * counter (if any), and the adaptive level / rolling error score / assessment
- * cadence on the session row.
+ * updates error-pattern tallies, durable memories, and the adaptive level /
+ * rolling error score / assessment cadence on the session row.
  *
  * Shared by the non-streaming (`advanceConversation`) and the streaming
  * (`advanceConversationStream`) reply paths so both stay consistent.
@@ -423,16 +419,9 @@ async function persistReplyTurn(args: {
   sessionId: string;
   session: SessionRow;
   userId: string;
-  patternToDrill:
-    | {
-        errorType: string;
-        label: string;
-        count: number;
-      }
-    | null;
   turn: TeacherTurn;
 }): Promise<{ teacherMessage: ClientMessage; level: SessionRow["currentLevel"] }> {
-  const { sessionId, session, userId, patternToDrill, turn } = args;
+  const { sessionId, session, userId, turn } = args;
 
   const [teacherRow] = await db
     .insert(messages)
@@ -450,30 +439,6 @@ async function persistReplyTurn(args: {
 
   // Remember any durable facts the learner revealed this turn.
   await upsertUserMemories(userId, turn.memoryUpdates ?? []);
-
-  // If we drilled a pattern this turn, clear its counter.
-  if (turn.detectedPattern && patternToDrill) {
-    await db
-      .update(errorPatterns)
-      .set({ count: 0, drilledAt: new Date() })
-      .where(
-        and(
-          eq(errorPatterns.sessionId, sessionId),
-          eq(errorPatterns.errorType, patternToDrill.errorType),
-        ),
-      );
-  }
-
-  // File a permanent, user-scoped copy of the alert so the learner can come
-  // back to it in Settings months later. Never throws (see the service).
-  if (turn.detectedPattern) {
-    await recordDetectedPattern({
-      userId,
-      sessionId,
-      messageId: teacherRow.id,
-      pattern: turn.detectedPattern,
-    });
-  }
 
   // Adaptive level + rolling error score. The model's per-turn suggestion is
   // only a vote: `applyLevelSignal` requires several consistent votes (and a
@@ -525,7 +490,7 @@ export async function advanceConversation(
 
   const inputs = await loadTurnInputs(sessionId, userId);
   if (!inputs) return null;
-  const { session, profile, memories, history, gap, tally, errorTally } = inputs;
+  const { session, profile, memories, history, gap, errorTally } = inputs;
   const topic = sessionTopic(session);
 
   if (intent === "hint") {
@@ -575,12 +540,6 @@ export async function advanceConversation(
 
   history.push({ role: "user", content: text });
 
-  // Is there a recurring error ready to be drilled this turn?
-  const patternToDrill =
-    tally
-      .filter((t) => t.count >= PATTERN_THRESHOLD)
-      .sort((a, b) => b.count - a.count)[0] ?? null;
-
   // Time for a periodic level assessment?
   const assessmentDue = session.turnsSinceAssessment + 1 >= ASSESSMENT_INTERVAL;
 
@@ -597,13 +556,6 @@ export async function advanceConversation(
         gap,
         assessmentDue,
         errorTally,
-        patternToDrill: patternToDrill
-          ? {
-              errorType: patternToDrill.errorType,
-              label: patternToDrill.label,
-              count: patternToDrill.count,
-            }
-          : null,
       },
       profile,
       memories,
@@ -616,7 +568,6 @@ export async function advanceConversation(
     sessionId,
     session,
     userId,
-    patternToDrill,
     turn,
   });
 
@@ -746,7 +697,6 @@ function neutralPanels(
     nextLevelStructure: null,
     modelAnswer: null,
     feedback: null,
-    detectedPattern: null,
     stuckHelp: null,
     suggestedLevelChange: "same",
     memoryUpdates: [],
@@ -772,7 +722,7 @@ export async function advanceConversationStream(
 
   const inputs = await loadTurnInputs(sessionId, userId);
   if (!inputs) return null;
-  const { session, profile, memories, history, gap, tally, errorTally } = inputs;
+  const { session, profile, memories, history, gap, errorTally } = inputs;
   const topic = sessionTopic(session);
 
   // intent === "reply"
@@ -787,11 +737,6 @@ export async function advanceConversationStream(
 
   history.push({ role: "user", content: text });
 
-  const patternToDrill =
-    tally
-      .filter((t) => t.count >= PATTERN_THRESHOLD)
-      .sort((a, b) => b.count - a.count)[0] ?? null;
-
   const assessmentDue = session.turnsSinceAssessment + 1 >= ASSESSMENT_INTERVAL;
 
   const context: TurnContext = {
@@ -804,13 +749,6 @@ export async function advanceConversationStream(
     gap,
     assessmentDue,
     errorTally,
-    patternToDrill: patternToDrill
-      ? {
-          errorType: patternToDrill.errorType,
-          label: patternToDrill.label,
-          count: patternToDrill.count,
-        }
-      : null,
     // Name the message being corrected instead of leaving the model to infer
     // "the last one" from two dozen turns of history.
     learnerMessage: text,
@@ -867,7 +805,6 @@ export async function advanceConversationStream(
           sessionId,
           session,
           userId,
-          patternToDrill,
           turn,
         });
 

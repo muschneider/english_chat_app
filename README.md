@@ -96,7 +96,7 @@ tentativa de um JSON quebrado).
 | --- | --- | --- | --- |
 | Chat do Sam (stream) | `openai/gpt-6-luna` | `none` | `anthropic/claude-haiku-5.5` |
 | Painéis (feedback, kit, estruturas, memória) | `openai/gpt-6-luna` | `low` | `openai/gpt-5.6-luna` |
-| Painéis com avaliação ou drill (`panelsDeep`) | `openai/gpt-6-luna` | `low` | `openai/gpt-5.6-luna` |
+| Painéis com avaliação (`panelsDeep`) | `openai/gpt-6-luna` | `low` | `openai/gpt-5.6-luna` |
 | Abertura e dica (`turn`) | `openai/gpt-6-luna` | `medium` | `openai/gpt-5.6-luna` |
 | Tradução | `openai/gpt-6-luna` | `none` | `anthropic/claude-haiku-5.5` |
 
@@ -378,11 +378,10 @@ src/
     api/translate/route.ts  # traduz um trecho curto para a língua do aluno
     forgot/page.tsx         # pedir link de redefinição de senha
     reset/page.tsx          # definir nova senha a partir do link do e-mail
-    settings/page.tsx       # nível + língua + senha + padrões + memória do tutor
+    settings/page.tsx       # nível + língua + senha + memória do tutor
     page.tsx, layout.tsx, globals.css
   components/                # ChatApp, MessageBubble, SurvivalKit, FeedbackCard,
-                             # StuckHelp, PatternAlert, PatternDrills,
-                             # PatternHistory, AssessmentCard,
+                             # StuckHelp, AssessmentCard,
                              # TopicPicker, ChatInput, TranslatableText,
                              # LanguageSettingsForm, LevelSettingsForm,
                              # auth/{AuthShell,LoginForm,RegisterForm,
@@ -413,7 +412,6 @@ src/
                              # user_memories, password_reset_tokens
       index.ts               # cliente Drizzle + Neon (lazy)
     services/conversation.ts # orquestra IA + banco + nível + memória + avaliação
-    services/patterns.ts     # grava/lista os "I noticed a pattern" do aluno
     topics.ts                # 19 tópicos (slug/pt/en) + sorteio +
                              # assunto/contexto livres (limites e sanitização)
     time.ts                  # daypart, weekday e "há quanto tempo você sumiu"
@@ -457,22 +455,6 @@ scripts/
   andaime no meio da conversa.
 - **Correção inteligente** → `FeedbackCard.tsx` + `feedback` do schema
   (correções seletivas, versão nativa, explicação curta).
-- **"Percebi um padrão" após 3 erros iguais** → tabela `error_patterns` +
-  `conversation.ts` (contagem por `errorType`) + `PatternAlert.tsx`.
-  Os exercícios ("Quick practice") são de **múltipla escolha**: 3 alternativas,
-  o aluno toca em uma e é corrigido na hora — a certa fica verde, a errada
-  vermelha e a explicação aparece embaixo. A correção acontece **no browser**
-  (`PatternDrills.tsx`): a resposta já viajou junto com a mensagem, então não há
-  round-trip nem latência entre o toque e a correção. Drills antigos (quando
-  eram só texto) e qualquer um que o modelo escreva mal são degradados para
-  leitura por `normalizeDrills` (`lib/ai/patterns.ts`) — nada quebra, nada some.
-- **Histórico de padrões** → tabela `detected_patterns` (escopo por **usuário**)
-  + `services/patterns.ts` + `PatternHistory.tsx` na seção "Padrões que o tutor
-  percebeu" em `/settings`. Todo aviso é gravado no momento em que aparece e
-  continua lá para revisão, com os exercícios refazíveis, muito depois de a
-  conversa ter acabado. `session_id`/`message_id` são colunas simples, **não**
-  foreign keys, de propósito: `TRUNCATE ... CASCADE` esvazia toda tabela que
-  referencia a truncada, e apagar conversas não pode apagar o que elas ensinaram.
 - **Travou? Ajuda em 3 níveis** → botão "I'm stuck" → `stuckHelp` → `StuckHelp.tsx`.
 - **Voz** → Web Speech API (mic e "listen"), client-side, com fallback.
 - **Nível de inglês no cadastro + configurações** → coluna `users.english_level`
@@ -528,11 +510,6 @@ Coisas que valem a pena e que **não** foram implementadas:
    com a tela parada. `streamObject` deixaria o texto do chat aparecer enquanto
    os painéis ainda estão sendo gerados — é de longe o maior ganho de UX
    disponível, mas mexe no `ChatApp`, na rota e no serviço.
-2. **`error_patterns` por usuário, não por sessão.** Hoje os padrões recorrentes
-   zeram quando você começa uma conversa nova, então um erro crônico pode nunca
-   chegar às 3 ocorrências. Precisa de migração + backfill. (Não confundir com
-   `detected_patterns`: aquela é por usuário e permanente, mas guarda os avisos
-   **já emitidos** — quem conta as ocorrências até disparar continua sendo esta.)
-3. **Compactação de histórico.** `HISTORY_LIMIT = 24` corta a conversa em cru; em
+2. **Compactação de histórico.** `HISTORY_LIMIT = 24` corta a conversa em cru; em
    papos longos o começo simplesmente desaparece. Um resumo rolante preservaria
    o fio da meada.

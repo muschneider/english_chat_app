@@ -366,12 +366,6 @@ function Features() {
       tint: "sky",
     },
     {
-      icon: <IconPattern />,
-      title: "Percebi um padrão",
-      body: "O tutor identifica erros que se repetem e propõe mini-exercícios para corrigir de vez.",
-      tint: "amber",
-    },
-    {
       icon: <IconSteps />,
       title: "Travou? Ajuda em 3 níveis",
       body: "Do empurrãozinho à resposta modelo: peça uma dica, uma estrutura ou o exemplo completo.",
@@ -581,7 +575,6 @@ function Pricing() {
         "Tudo do Grátis",
         "Conversas ilimitadas",
         "Voz: falar e ouvir",
-        "Detecção de padrões + drills",
         "Feedback avançado com versão nativa",
         "Histórico completo salvo",
       ],
@@ -902,13 +895,6 @@ function IconCheck() {
   return (
     <svg className="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
       <path d="M9 12l2 2 4-4M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-    </svg>
-  );
-}
-function IconPattern() {
-  return (
-    <svg className="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-      <path d="M12 3a9 9 0 100 18M12 3v9l6 3M12 3a9 9 0 019 9" />
     </svg>
   );
 }
