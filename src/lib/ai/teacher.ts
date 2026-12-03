@@ -2,11 +2,22 @@ import {
   NoObjectGeneratedError,
   generateObject,
   streamText,
+  type LanguageModelUsage,
   type ModelMessage,
+  type ProviderMetadata,
 } from "ai";
 import { z } from "zod";
 import type { UserMemoryRow } from "@/lib/db/schema";
-import { CHAT_PROVIDER_OPTIONS, getTeacherModel } from "./provider";
+import {
+  MODEL_ROUTES,
+  cachedInstructions,
+  fallbackRoute,
+  routeCall,
+  type ModelCallOptions,
+  type ModelRoute,
+  type ModelTask,
+} from "./provider";
+import { reportModelCall } from "./usage";
 import {
   panelsSchema,
   teacherTurnSchema,
@@ -20,6 +31,7 @@ import {
   buildPanelsSystem,
   buildProfileBlock,
   type LearnerProfile,
+  type SystemPrompt,
   type TurnContext,
 } from "./prompt";
 
@@ -40,22 +52,28 @@ export interface GenerateTurnArgs {
 }
 
 /**
- * Build the shared system prompt + message list passed to the model for a turn.
- * Used both by the non-streaming (`generateTeacherTurn`) and the streaming
- * (`streamTeacherTurn`) paths, so the two stay byte-for-byte equivalent.
+ * The fixed part of a `start` / `hint` turn: the full tutor prompt plus the
+ * JSON Schema — the word "json" and the schema are both required by the JSON
+ * response format. Identical for every learner, so it is served from the
+ * prompt cache (see `SystemPrompt`).
  */
+const TURN_INSTRUCTIONS = [TEACHER_SYSTEM_PROMPT, outputFormatBlock].join("\n\n");
+
+/** Build the system prompt + message list passed to the model for a turn. */
 function buildTurnInput({
   history,
   context,
   profile,
   memories,
 }: GenerateTurnArgs) {
-  const system = [
-    TEACHER_SYSTEM_PROMPT,
-    buildProfileBlock(profile, memories),
-    buildContextBlock(context),
-    outputFormatBlock, // ← necessary: the schema word + the JSON Schema
-  ].join("\n\n");
+  const system: SystemPrompt = {
+    stable: TURN_INSTRUCTIONS,
+    volatile: [
+      buildProfileBlock(profile, memories),
+      buildContextBlock(context),
+      "Now write the json object for this turn, exactly as OUTPUT FORMAT above describes — nothing else.",
+    ].join("\n\n"),
+  };
 
   // The AI SDK requires at least one message. On the very first turn there is
   // no learner message yet, so we seed a kickoff instruction. It is phrased as
@@ -229,40 +247,73 @@ const CALL_OPTIONS = {
   // The structured turn can be large: on a single turn the model may emit
   // conversation + full A1 toolkit + feedback + a periodic assessment + a
   // detectedPattern. At 1800 the JSON was getting truncated (finishReason
-  // 'length' → unparseable object). Give it comfortable headroom; the model
-  // still stops as soon as the object is complete, so normal turns stay cheap
-  // and are actually FASTER (they finish instead of running to the cap).
-  maxOutputTokens: 4096,
+  // 'length' → unparseable object). And the cap covers the model's thinking
+  // too, not just the JSON — 4096 was enough at `medium` on gpt-5.6-luna, but
+  // a model that thinks longer would run out mid-object. Give it comfortable
+  // headroom; the model still stops as soon as the object is complete, so
+  // normal turns stay cheap and are actually FASTER (they finish instead of
+  // running to the cap).
+  maxOutputTokens: 8192,
   // NOTE: `maxRetries` only covers retryable transport/API errors. A response
   // that arrives intact but doesn't parse is NOT retried by the SDK — that's
-  // what `experimental_repairText` and `withStructuredRetry` are for.
+  // what `experimental_repairText` and the retry in `generateStructured` are
+  // for.
   maxRetries: 2,
   experimental_repairText: repairModelJson,
 } as const;
 
 /**
- * Run a structured call again if the model's output couldn't be turned into an
- * object.
+ * One structured call on `route`, reported to the usage log, run again once if
+ * the model's output couldn't be turned into an object.
  *
  * `repairModelJson` fixes the malformations we've actually seen, but the set of
  * ways a model can mangle JSON is open-ended — we found a second variant hours
  * after shipping the first fix. Sampling is the cheap, general answer: the same
- * prompt run twice almost never breaks the same way twice.
+ * prompt run twice almost never breaks the same way twice — and run on a
+ * different model (the route's first fallback, when it has one) even less so.
  *
  * Costs one extra round-trip, and only on the rare turn that failed. That is
  * always the better trade here: on `start` and `hint` the alternative is an
  * error in the learner's face, and on the panels it's a turn with no feedback.
  */
-async function withStructuredRetry<T>(
-  label: string,
-  call: () => Promise<T>,
-): Promise<T> {
+async function generateStructured<SCHEMA extends z.ZodType>(call: {
+  task: ModelTask;
+  route: ModelRoute;
+  schema: SCHEMA;
+  system: SystemPrompt;
+  messages: ModelMessage[];
+}): Promise<z.output<SCHEMA>> {
+  const attempt = async (route: ModelRoute): Promise<z.output<SCHEMA>> => {
+    const startedAt = Date.now();
+    let usage: LanguageModelUsage | undefined;
+    let providerMetadata: ProviderMetadata | undefined;
+    try {
+      const result = await generateObject({
+        ...routeCall(route),
+        schema: call.schema,
+        instructions: cachedInstructions(call.system.stable, call.system.volatile),
+        messages: call.messages,
+        ...CALL_OPTIONS,
+      });
+      ({ usage, providerMetadata } = result);
+      reportModelCall({ task: call.task, route, startedAt, usage, providerMetadata });
+      return result.object as z.output<SCHEMA>;
+    } catch (error) {
+      if (NoObjectGeneratedError.isInstance(error)) usage = error.usage;
+      reportModelCall({ task: call.task, route, startedAt, usage, error });
+      throw error;
+    }
+  };
+
   try {
-    return await call();
+    return await attempt(call.route);
   } catch (error) {
     if (!NoObjectGeneratedError.isInstance(error)) throw error;
-    console.warn(`[teacher] ${label}: unparseable object, retrying once`);
-    return call();
+    const retry = fallbackRoute(call.route) ?? call.route;
+    console.warn(
+      `[teacher] ${call.task}: unparseable object, retrying once on ${retry.model}`,
+    );
+    return attempt(retry);
   }
 }
 
@@ -273,18 +324,16 @@ async function withStructuredRetry<T>(
  */
 export async function generateTeacherTurn(
   args: GenerateTurnArgs,
+  options: ModelCallOptions = {},
 ): Promise<TeacherTurn> {
   const { system, messages } = buildTurnInput(args);
 
-  return withStructuredRetry("turn", async () => {
-    const { object } = await generateObject({
-      model: getTeacherModel(),
-      schema: teacherTurnSchema,
-      system,
-      messages,
-      ...CALL_OPTIONS,
-    });
-    return object;
+  return generateStructured({
+    task: "turn",
+    route: options.route ?? MODEL_ROUTES.turn,
+    schema: teacherTurnSchema,
+    system,
+    messages,
   });
 }
 
@@ -313,8 +362,10 @@ export async function generateTeacherTurn(
 export async function streamTeacherChat(
   args: GenerateTurnArgs,
   onTextDelta: (delta: string) => void,
+  options: ModelCallOptions = {},
 ): Promise<string> {
   const { history, context, profile, memories } = args;
+  const route = options.route ?? MODEL_ROUTES.chat;
   const system = buildChatSystem(profile, memories, context);
 
   // On the very first turn there is no learner message yet; seed a kickoff
@@ -330,26 +381,41 @@ export async function streamTeacherChat(
           },
         ];
 
+  const startedAt = Date.now();
+  let firstTextAt: number | undefined;
   const result = streamText({
-    model: getTeacherModel(),
-    system,
+    // The route keeps the thinking budget small: this is the one call the
+    // learner watches. See MODEL_ROUTES for the measurements.
+    ...routeCall(route),
+    instructions: cachedInstructions(system.stable, system.volatile),
     messages,
-    // Chat text is short by design (1–5 sentences). Plenty of headroom; the
-    // model stops as soon as Sam's line is naturally done.
-    maxOutputTokens: 1024,
+    // Chat text is short by design (1–5 sentences). Plenty of headroom, thinking
+    // included; the model stops as soon as Sam's line is naturally done.
+    maxOutputTokens: 2048,
     maxRetries: 2,
-    // Trim the thinking budget: this is the one call the learner watches.
-    // See CHAT_PROVIDER_OPTIONS for the measurements.
-    providerOptions: CHAT_PROVIDER_OPTIONS,
   });
 
   let full = "";
   for await (const delta of result.textStream) {
     if (delta) {
+      firstTextAt ??= Date.now();
       full += delta;
       onTextDelta(delta);
     }
   }
+
+  let usage: LanguageModelUsage | undefined;
+  let providerMetadata: ProviderMetadata | undefined;
+  let error: unknown;
+  try {
+    [usage, providerMetadata] = await Promise.all([
+      result.usage,
+      result.providerMetadata,
+    ]);
+  } catch (caught) {
+    error = caught;
+  }
+  reportModelCall({ task: "chat", route, startedAt, firstTextAt, usage, providerMetadata, error });
   return full;
 }
 
@@ -361,8 +427,14 @@ export async function streamTeacherChat(
  */
 export async function generateTeacherPanels(
   args: GenerateTurnArgs,
+  options: ModelCallOptions = {},
 ): Promise<Panels> {
   const { history, context, profile, memories } = args;
+  // A CEFR assessment and a pattern drill are the panel fields that judge the
+  // most and come up the least (about one turn in six), so those turns get
+  // their own route.
+  const task: ModelTask =
+    context.assessmentDue || context.patternToDrill ? "panelsDeep" : "panels";
   const system = buildPanelsSystem(profile, memories, context);
 
   // The panels call receives the SAME history (with the new user message
@@ -379,14 +451,11 @@ export async function generateTeacherPanels(
           },
         ];
 
-  return withStructuredRetry("panels", async () => {
-    const { object } = await generateObject({
-      model: getTeacherModel(),
-      schema: panelsSchema,
-      system,
-      messages,
-      ...CALL_OPTIONS,
-    });
-    return object;
+  return generateStructured({
+    task,
+    route: options.route ?? MODEL_ROUTES[task],
+    schema: panelsSchema,
+    system,
+    messages,
   });
 }

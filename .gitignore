@@ -43,6 +43,9 @@ yarn-error.log*
 # drizzle (keep migrations, ignore local meta snapshots cache if any)
 /drizzle/.cache
 
+# model benchmark output (npm run bench:models)
+/.bench/
+
 # ide / os
 .idea
 .vscode/*

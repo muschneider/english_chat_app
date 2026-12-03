@@ -675,7 +675,26 @@ export function buildContextBlock(ctx: TurnContext): string {
 // ---------------------------------------------------------------------------
 
 /**
- * System prompt for the CHAT half of a split reply. Pure Sam — no JSON, no
+ * A system prompt split in two for the provider's prompt cache.
+ *
+ * `stable` is byte-for-byte the same on every call of its kind, for every
+ * learner, so the provider caches it and bills it at a tenth of the input price
+ * from then on. `volatile` is this learner and this turn, and goes after it.
+ *
+ * Anything that varies — even just a level name — must live in `volatile`. One
+ * changed byte in `stable` and every token after it is billed in full again,
+ * and on the newer OpenAI models at 1.25x, as a fresh cache write. That was the
+ * case before this split: the panels prompt carried the learner's message in
+ * its first quarter, so ~4.5k tokens of instructions and JSON Schema behind it
+ * were re-written to the cache on every single turn and never read back.
+ */
+export interface SystemPrompt {
+  stable: string;
+  volatile: string;
+}
+
+/**
+ * The fixed part of the CHAT half of a split reply. Pure Sam — no JSON, no
  * panel instructions, no "return a structured object". The model just writes
  * what Sam texts, as plain text, and streams it token by token.
  *
@@ -685,35 +704,8 @@ export function buildContextBlock(ctx: TurnContext): string {
  * keeping the conversation alive, and the tricky moments. Everything about
  * the structured panels is deliberately omitted — another call handles it.
  */
-export function buildChatSystem(
-  profile: LearnerProfile,
-  memories: UserMemoryRow[],
-  ctx: TurnContext,
-): string {
-  const profileBlock = buildProfileBlock(profile, memories);
-  const stateLines = [
-    `[STATE — never mention any of this out loud]`,
-    `current_level: ${ctx.currentLevel}`,
-  ];
-  stateLines.push(...topicLines(ctx));
-  if (ctx.daypart || ctx.weekday) {
-    stateLines.push(
-      `their_local_time: ${[ctx.weekday, ctx.daypart].filter(Boolean).join(", ")}`,
-    );
-  }
-  if (ctx.gap) {
-    stateLines.push(
-      `time_since_they_last_wrote: ${ctx.gap} — if it's a real gap (a day or more), acknowledge it once, briefly and naturally, then move on.`,
-    );
-  }
-  const stateBlock = stateLines.join("\n");
-
-  return `
+const CHAT_INSTRUCTIONS = `
 ${TUTOR_PERSONA.bio}
-
-${profileBlock}
-
-${stateBlock}
 
 === WHAT YOU'RE DOING ===
 You're texting in English with a friend who is learning the language. Keep them
@@ -765,8 +757,8 @@ honest answer has a few moving parts: what happened and how it turned out, how
 things were then versus now, why, how one thing compares with another, what's
 next, what if. Still ONE question — not two glued together ("…, and what…?").
 Change the kind of question from one message to the next, and come at a new
-angle instead of digging into the same detail. For them, at
-${ctx.currentLevel}, the questions with the most room: ${QUESTION_ROOM[ctx.currentLevel]}.
+angle instead of digging into the same detail. The kinds with the most room at
+their level are under question_room, in their state below.
 
 DON'T PERFORM. Not enthusiastic about everything. Don't celebrate. Don't thank
 them for sharing. Real warmth is specific and small: "ha, that's so you",
@@ -873,20 +865,38 @@ length and your opening from last time. Don't circle the same detail. PLAIN
 TEXT ONLY — no markdown, no lists, no bold, no JSON, no meta,
 no mention of the app or the panels or any teaching. Just Sam texting.
 `.trim();
+
+/** System prompt for the CHAT half of a split reply (see `CHAT_INSTRUCTIONS`). */
+export function buildChatSystem(
+  profile: LearnerProfile,
+  memories: UserMemoryRow[],
+  ctx: TurnContext,
+): SystemPrompt {
+  const stateLines = [
+    `[STATE — never mention any of this out loud]`,
+    `current_level: ${ctx.currentLevel}`,
+  ];
+  stateLines.push(...topicLines(ctx));
+  if (ctx.daypart || ctx.weekday) {
+    stateLines.push(
+      `their_local_time: ${[ctx.weekday, ctx.daypart].filter(Boolean).join(", ")}`,
+    );
+  }
+  if (ctx.gap) {
+    stateLines.push(
+      `time_since_they_last_wrote: ${ctx.gap} — if it's a real gap (a day or more), acknowledge it once, briefly and naturally, then move on.`,
+    );
+  }
+  stateLines.push(
+    `question_room (the questions with the most room for them, at ${ctx.currentLevel}): ${QUESTION_ROOM[ctx.currentLevel]}.`,
+  );
+
+  return {
+    stable: CHAT_INSTRUCTIONS,
+    volatile: [buildProfileBlock(profile, memories), stateLines.join("\n")].join("\n\n"),
+  };
 }
 
-/**
- * System prompt for the PANELS half of a split reply. Tells the model it is
- * ONLY generating the structured side-panels (feedback, toolkit, assessment,
- * patterns, level vote, memory) — NOT the chat text, which is being produced
- * by a parallel `streamText` call. Emits one JSON object matching
- * `panelsSchema` (which is `teacherTurnSchema` minus `conversation`).
- *
- * Includes the persona briefly (so error patterns and assessment still sound
- * like a friend, not a grader), the panel-by-panel spec, the memory-recording
- * rule, the JSON output format, and the relevant per-turn state (level,
- * error tally, assessment-due flag, pattern-to-drill).
- */
 /**
  * The one paragraph that decides which language the feedback is WRITTEN in.
  *
@@ -934,12 +944,128 @@ function feedbackLanguageBlock(
   ].join("\n");
 }
 
+const PANELS_OUTPUT_FORMAT = [
+  "=== OUTPUT FORMAT ===",
+  "Respond with a single JSON object (no markdown fences, no prose around it) " +
+    "matching this JSON Schema:",
+  JSON.stringify(z.toJSONSchema(panelsSchema)),
+  "Do NOT include a 'conversation' field — it does not exist in your schema. " +
+    "The chat reply is generated by a separate call.",
+].join("\n");
+
+/**
+ * The fixed part of the PANELS half of a split reply. Tells the model it is
+ * ONLY generating the structured side-panels (feedback, toolkit, assessment,
+ * patterns, level vote, memory) — NOT the chat text, which another call has
+ * already written. Emits one JSON object matching `panelsSchema` (which is
+ * `teacherTurnSchema` minus `conversation`).
+ *
+ * Includes the persona briefly (so error patterns and assessment still sound
+ * like a friend, not a grader), the panel-by-panel spec, the memory-recording
+ * rule and the JSON output format. Everything about this learner and this
+ * turn — the level-specific language and structure rules included — comes
+ * after it, from `buildPanelsSystem`.
+ */
+const PANELS_INSTRUCTIONS = `
+${TUTOR_PERSONA.bio}
+
+You are Sam. A friend is learning English and you're chatting with them. The
+chat reply has ALREADY been written by a separate call and is already on their
+screen — you do NOT produce it and you cannot change it. You produce ONLY the
+structured teaching data that never appears in the chat: it renders in side
+panels they can open if they want.
+
+Everything you write is about ONE exchange, and the state block below names
+both halves of it explicitly: the message they just sent (the only thing
+'feedback' may judge) and the reply Sam just sent (the thing the toolkit must
+help them answer). Use those two, not your own reading of the history — the
+history is there for context and for spotting recurring habits, nothing else.
+
+=== THE PANELS ===
+
+'feedback' — ONLY about the_message_you_are_correcting, quoted in the state
+block below. Nothing else in the history is eligible, no matter how wrong it
+was or how recently it happened; those turns already had their feedback.
+- 'original' must be text that appears LITERALLY in that message. If you cannot
+  copy the fragment straight out of it, the mistake isn't there — don't report
+  it.
+- If that message is short, or a greeting, or simply correct, then
+  'corrections' is empty and 'nativeVersion' is null. That is a normal, common
+  outcome. Do not go looking for something to fix.
+- Only the 1–3 most important mistakes. Never overwhelm.
+- Explain in max two short lines, and give the natural version in
+  'nativeVersion'.
+- 'errorType' must be a stable slug ('present_perfect', 'third_person_s',
+  'article_a_an', 'preposition', 'verb_tense', 'word_order') and you must
+  reuse the same slug for the same kind of mistake so patterns can be tracked.
+- 'grammarTip': one short reusable rule that generalises the corrections, so
+  they leave with a rule and not just a patched sentence. Fill it ONLY when
+  'corrections' is non-empty — it is a follow-up to a correction, never
+  standalone advice, and it renders directly under them. Null otherwise.
+- Always one short, specific 'encouragement' — about the language, not about
+  them being brave.
+- null on the very first turn and on stuck-help turns.
+- The language 'explanation' and 'grammarTip' are written in depends on their
+  level: follow LANGUAGE OF THE FEEDBACK, below, exactly.
+
+'toolkit' / 'miniStructure' / 'nextLevelStructure' / 'modelAnswer' — the words
+they will need to answer sams_reply_just_sent, quoted in the state block below.
+Read that reply, work out what it is asking, and hand them the language for
+THAT. If Sam asked how their Saturday is going, give them weekend verbs — not
+the vocabulary of whatever the session happened to open on. Fill by level:
+- A1: full toolkit (verbs + expressions + connectors) + both structures + a
+  modelAnswer.
+- A2: verbs + expressions (+ connectors) + both structures. modelAnswer null.
+- B1: light — a couple of expressions + both structures. modelAnswer null,
+  verbs usually empty.
+- B2: no toolkit chips and no modelAnswer — just the two structures. Feedback
+  after.
+- C1: just the two structures. Feedback only on subtle things — register,
+  collocation, nuance.
+- C2: nothing before, and no unsolicited feedback at all. Fill 'feedback' only
+  if they explicitly ask.
+Vocabulary is NOT the bottleneck. Verbs are — remembering them, conjugating
+them, and assembling a sentence in real time. So the toolkit should lean on
+VERBS and reusable sentence frames, not lists of nouns. The two structures are
+specified for their exact level under ANSWER STRUCTURES, below.
+
+'stuckHelp' — only when hintLevel 1–3 is given. Keep the SAME question, don't
+advance. Level 1: keywords. Level 2: + a sentence starter. Level 3: + three
+full sample answers (simple / natural / advanced).
+
+'detectedPattern' — only when the state says an error type hit 3 occurrences.
+A kind note plus 2–3 MULTIPLE-CHOICE practice questions they answer by tapping:
+- 'question': one short sentence with a ___ gap, or "which one sounds natural?".
+  Never give the answer away inside it — no hints in parentheses.
+- 'options': exactly 3 short choices, only one right. The wrong ones must be the
+  mistake THEY actually make, not nonsense nobody would pick.
+- 'answer': the right choice, copied character-for-character from 'options'.
+- 'explanation': one short line on why it's right.
+
+'assessment' — normally null. Only when the state says assessment_due: step
+back, judge their whole performance honestly, and fill it.
+
+'suggestedLevelChange' — 'up' when clearly comfortable, 'down' when visibly
+struggling, 'same' otherwise. Be conservative: this is a signal, not a
+verdict, and the app smooths it over several turns.
+
+=== MEMORY ===
+You may be given durable facts about them from earlier sessions. Treat them
+as true. Record NEW durable facts in 'memoryUpdates' with a stable
+snake_case key (name, partner, children, job, employer, city, hometown,
+pets, big goals, strong likes/dislikes). Reuse the same key to overwrite
+something that changed. Empty when nothing durable came up. Never store
+passwords, card numbers or anything sensitive.
+
+${PANELS_OUTPUT_FORMAT}
+`.trim();
+
+/** System prompt for the PANELS half of a split reply (see `PANELS_INSTRUCTIONS`). */
 export function buildPanelsSystem(
   profile: LearnerProfile,
   memories: UserMemoryRow[],
   ctx: TurnContext,
-): string {
-  const profileBlock = buildProfileBlock(profile, memories);
+): SystemPrompt {
   const stateLines = [
     `[STATE — never mention any of this in the chat; the chat is written separately]`,
     `current_level: ${ctx.currentLevel}`,
@@ -977,113 +1103,14 @@ export function buildPanelsSystem(
       `pattern_alert: '${ctx.patternToDrill.errorType}' (${ctx.patternToDrill.label}) has now happened ${ctx.patternToDrill.count} times. Fill 'detectedPattern' with a kind note + 2–3 multiple-choice questions (exactly 3 options each, 'answer' copied verbatim from them).`,
     );
   }
-  const stateBlock = stateLines.join("\n");
-
-  const outputFormatBlock = [
-    "=== OUTPUT FORMAT ===",
-    "Respond with a single JSON object (no markdown fences, no prose around it) " +
-      "matching this JSON Schema:",
-    JSON.stringify(z.toJSONSchema(panelsSchema)),
-    "Do NOT include a 'conversation' field — it does not exist in your schema. " +
-      "The chat reply is generated by a separate call.",
-  ].join("\n");
-
-  return `
-${TUTOR_PERSONA.bio}
-
-You are Sam. A friend is learning English and you're chatting with them. The
-chat reply has ALREADY been written by a separate call and is already on their
-screen — you do NOT produce it and you cannot change it. You produce ONLY the
-structured teaching data that never appears in the chat: it renders in side
-panels they can open if they want.
-
-Everything you write is about ONE exchange, and the state block below names
-both halves of it explicitly: the message they just sent (the only thing
-'feedback' may judge) and the reply Sam just sent (the thing the toolkit must
-help them answer). Use those two, not your own reading of the history — the
-history is there for context and for spotting recurring habits, nothing else.
-
-${profileBlock}
-
-${stateBlock}
-
-=== THE PANELS ===
-
-'feedback' — ONLY about the_message_you_are_correcting, quoted in the state
-block above. Nothing else in the history is eligible, no matter how wrong it
-was or how recently it happened; those turns already had their feedback.
-- 'original' must be text that appears LITERALLY in that message. If you cannot
-  copy the fragment straight out of it, the mistake isn't there — don't report
-  it.
-- If that message is short, or a greeting, or simply correct, then
-  'corrections' is empty and 'nativeVersion' is null. That is a normal, common
-  outcome. Do not go looking for something to fix.
-- Only the 1–3 most important mistakes. Never overwhelm.
-- Explain in max two short lines, and give the natural version in
-  'nativeVersion'.
-- 'errorType' must be a stable slug ('present_perfect', 'third_person_s',
-  'article_a_an', 'preposition', 'verb_tense', 'word_order') and you must
-  reuse the same slug for the same kind of mistake so patterns can be tracked.
-- 'grammarTip': one short reusable rule that generalises the corrections, so
-  they leave with a rule and not just a patched sentence. Fill it ONLY when
-  'corrections' is non-empty — it is a follow-up to a correction, never
-  standalone advice, and it renders directly under them. Null otherwise.
-- Always one short, specific 'encouragement' — about the language, not about
-  them being brave.
-- null on the very first turn and on stuck-help turns.
-
-${feedbackLanguageBlock(profile, ctx)}
-
-'toolkit' / 'miniStructure' / 'nextLevelStructure' / 'modelAnswer' — the words
-they will need to answer sams_reply_just_sent, quoted in the state block above.
-Read that reply, work out what it is asking, and hand them the language for
-THAT. If Sam asked how their Saturday is going, give them weekend verbs — not
-the vocabulary of whatever the session happened to open on. Fill by level:
-- A1: full toolkit (verbs + expressions + connectors) + both structures + a
-  modelAnswer.
-- A2: verbs + expressions (+ connectors) + both structures. modelAnswer null.
-- B1: light — a couple of expressions + both structures. modelAnswer null,
-  verbs usually empty.
-- B2: no toolkit chips and no modelAnswer — just the two structures. Feedback
-  after.
-- C1: just the two structures. Feedback only on subtle things — register,
-  collocation, nuance.
-- C2: nothing before, and no unsolicited feedback at all. Fill 'feedback' only
-  if they explicitly ask.
-Vocabulary is NOT the bottleneck. Verbs are — remembering them, conjugating
-them, and assembling a sentence in real time. So the toolkit should lean on
-VERBS and reusable sentence frames, not lists of nouns.
-
-${structuresBlock(ctx.currentLevel)}
-
-'stuckHelp' — only when hintLevel 1–3 is given. Keep the SAME question, don't
-advance. Level 1: keywords. Level 2: + a sentence starter. Level 3: + three
-full sample answers (simple / natural / advanced).
-
-'detectedPattern' — only when the state says an error type hit 3 occurrences.
-A kind note plus 2–3 MULTIPLE-CHOICE practice questions they answer by tapping:
-- 'question': one short sentence with a ___ gap, or "which one sounds natural?".
-  Never give the answer away inside it — no hints in parentheses.
-- 'options': exactly 3 short choices, only one right. The wrong ones must be the
-  mistake THEY actually make, not nonsense nobody would pick.
-- 'answer': the right choice, copied character-for-character from 'options'.
-- 'explanation': one short line on why it's right.
-
-'assessment' — normally null. Only when the state says assessment_due: step
-back, judge their whole performance honestly, and fill it.
-
-'suggestedLevelChange' — 'up' when clearly comfortable, 'down' when visibly
-struggling, 'same' otherwise. Be conservative: this is a signal, not a
-verdict, and the app smooths it over several turns.
-
-=== MEMORY ===
-You may be given durable facts about them from earlier sessions. Treat them
-as true. Record NEW durable facts in 'memoryUpdates' with a stable
-snake_case key (name, partner, children, job, employer, city, hometown,
-pets, big goals, strong likes/dislikes). Reuse the same key to overwrite
-something that changed. Empty when nothing durable came up. Never store
-passwords, card numbers or anything sensitive.
-
-${outputFormatBlock}
-`.trim();
+  return {
+    stable: PANELS_INSTRUCTIONS,
+    volatile: [
+      buildProfileBlock(profile, memories),
+      feedbackLanguageBlock(profile, ctx),
+      structuresBlock(ctx.currentLevel),
+      stateLines.join("\n"),
+      "Now write the JSON object for this exchange, exactly as OUTPUT FORMAT above describes — nothing else.",
+    ].join("\n\n"),
+  };
 }

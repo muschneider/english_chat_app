@@ -13,7 +13,8 @@
     "db:push": "drizzle-kit push",
     "db:studio": "drizzle-kit studio",
     "db:apply": "node --env-file=.env.local scripts/apply-migration.ts",
-    "db:seed": "node --env-file=.env.local scripts/seed-admin.ts"
+    "db:seed": "node --env-file=.env.local scripts/seed-admin.ts",
+    "bench:models": "tsx --tsconfig tsconfig.json scripts/bench-models.ts"
   },
   "engines": {
     "node": ">=20"
@@ -38,6 +39,7 @@
     "drizzle-kit": "^0.31.10",
     "postcss": "^8.5.22",
     "tailwindcss": "^4.3.3",
+    "tsx": "^4.23.1",
     "typescript": "^5.9.3"
   }
 }

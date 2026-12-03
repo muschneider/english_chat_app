@@ -72,66 +72,109 @@ Mais o que vem junto:
 - **Next.js 16** (App Router) + **React 19** + **TypeScript**
 - **Tailwind CSS v4**
 - **Vercel AI SDK v7** (`ai`, `@ai-sdk/openai-compatible`) para o LLM
-- **OpenRouter** como gateway do LLM → **`openai/gpt-5.6-luna`**
+- **OpenRouter** como gateway do LLM → **`openai/gpt-6-luna`**, com o esforço de
+  raciocínio ajustado por tarefa (ver abaixo)
 - **Neon PostgreSQL 18** + **Drizzle ORM**
 - Deploy na **Vercel**
 
 ---
 
-## Por que `openai/gpt-5.6-luna` (OpenRouter)?
+## Qual modelo faz o quê (OpenRouter)
 
 O que o aluno sente não é a qualidade do modelo — é **quanto tempo a tela fica
 parada**. E são duas esperas, não uma: o primeiro caractere do Sam, e os
 painéis (a caixa de texto fica desabilitada até o turno ser persistido). Então a
-escolha foi feita medindo candidatos do OpenRouter com os prompts reais do app —
-aluno B1, 8 mensagens de histórico, ~7k tokens de entrada, com *assessment* e
-*pattern* pendentes — não por reputação nem por tabela de preço.
+escolha é feita **medindo**, com os prompts e as funções reais do app
+(`npm run bench:models`, em `scripts/bench-models.ts`) — não por reputação nem
+por tabela de preço.
 
-| Modelo | 1º caractere | Painéis | JSON dos painéis | US$/turno |
-| --- | --- | --- | --- | --- |
-| `gemini-2.5-flash-lite` | 0,5 s | 2,5 s | parseia, mas **não reporta nenhuma correção** e imita o erro do aluno | 0,0008 |
-| `gemma-4-31b-it` | 0,6 s | 13–26 s | ok | 0,0010 |
-| `solar-pro4` | 0,8–2,3 s | 16,0 s | **falha 2 em 6** | 0,0003 |
-| `deepseek-v4-flash` | 1,1 s | 11,6 s | ok, mas uma chamada travou em 223 s | 0,0013 |
-| `mimo-v2.5` | não faz stream | 10,0 s | ok | 0,0012 |
-| `hy3-preview` | 3,7–5,0 s | 12,4 s | ok | 0,0006 |
-| `qwen3.7-flash` / `glm-4.7-flash` | — | — | resposta de chat **vazia** | — |
-| **`openai/gpt-5.6-luna`** | **0,9–1,2 s** | **8,1 s** | **12 de 12** | **0,0011** |
+Cada tarefa tem a sua rota em `MODEL_ROUTES` (`src/lib/ai/provider.ts`): modelo,
+esforço de raciocínio e modelo reserva (usado se o principal cair, e na nova
+tentativa de um JSON quebrado).
 
-`gpt-5.6-luna` ganha nos dois eixos e ainda é o **modelo mais barato da sua
-faixa de inteligência no OpenRouter** (~US$ 0,90 por MTok combinado — nada
-acima dele custa menos). Os modelos realmente mais baratos quebram, cada um, algo
-de que o app depende: `solar-pro4` custa 4x menos mas perde um painel a cada
-três; `hy3-preview` custa metade mas demora 4x mais para o primeiro caractere; e
-`gemini-2.5-flash-lite` é rápido e barato enquanto silenciosamente não produz
-*nenhuma* correção — que é o app inteiro.
+| Tarefa | Modelo | Raciocínio | Reserva |
+| --- | --- | --- | --- |
+| Chat do Sam (stream) | `openai/gpt-6-luna` | `none` | `anthropic/claude-haiku-5.5` |
+| Painéis (feedback, kit, estruturas, memória) | `openai/gpt-6-luna` | `low` | `openai/gpt-5.6-luna` |
+| Painéis com avaliação ou drill (`panelsDeep`) | `openai/gpt-6-luna` | `low` | `openai/gpt-5.6-luna` |
+| Abertura e dica (`turn`) | `openai/gpt-6-luna` | `medium` | `openai/gpt-5.6-luna` |
+| Tradução | `openai/gpt-6-luna` | `none` | `anthropic/claude-haiku-5.5` |
 
-O chat roda com `reasoning.effort: "low"`: cada token de *thinking* é um token
-que o aluno passa olhando o indicador de digitação. Medido, `low` chega ao
-primeiro caractere em 0,9–1,2 s, o padrão `medium` em 1,2–1,8 s e — contra a
-intuição — `none` em 4,7–7,2 s. A chamada dos painéis fica no orçamento padrão:
-é ela que quebra quando o modelo é apressado.
+Medição de dezembro/2026: cinco alunos brasileiros de A1 a B2 (um com a
+mensagem já correta, um com avaliação e drill pendentes), duas rodadas cada, e
+cada saída julgada às cegas contra o modelo anterior por um modelo de um
+terceiro laboratório (`google/gemini-4-hydrogen`):
 
-> O modelo é fixo em `src/lib/ai/provider.ts` (`TEACHER_MODEL_ID`), com a tabela
-> de medições registrada ali. A chamada usa o endpoint OpenAI-compatível
-> `https://openrouter.ai/api/v1` com `OPENROUTER_API_KEY`.
+| | Antes (`gpt-5.6-luna`) | Agora (`gpt-6-luna`) |
+| --- | --- | --- |
+| 1º caractere do chat (p50 / p90) | 1,3 s / 2,1 s | 0,7–1,0 s / 0,8–1,6 s |
+| Voz do Sam (juiz cego) | — | empate: 13 × 13 e 4 empates, em 30 pares |
+| Painéis prontos (p50 / p90) | 8,5 s / 11,1 s | 4,8 s / 7,5 s |
+| Erros do aluno encontrados | 92% | 100% |
+| Painéis (juiz cego) | — | 6 × 2 (2 empates) e 7 × 2 (1 empate) |
+| JSON válido | 10 de 10 | 10 de 10 |
+| Tradução | 3,4 s | 0,7 s |
+| Custo de um turno (chat + painéis) | ~US$ 0,003 | ~US$ 0,0005 com cache (~US$ 0,0014 frio) |
+
+O que ficou de fora, e por quê:
+
+- **`anthropic/claude-haiku-5.5`** — mais "inteligente" nos benchmarks gerais,
+  mas perdeu de 0 × 9 no chat (duas perguntas por mensagem e finais "isso ou
+  aquilo?", que o prompt proíbe), deixou de preencher uma avaliação pendente e
+  sai **mais caro** que o modelo anterior: o tokenizer dele conta os prompts
+  deste app como ~1,5× mais tokens.
+- **`openai/gpt-6.1-terra`** — perdeu de 2 × 8 no chat (mais lento e mais seco)
+  e, nos turnos de avaliação, empatou com o `gpt-6-luna` custando 10× e levando
+  ~20 s. Mais inteligência não é mais conversa.
+- **`medium` nos painéis** — melhor que `low` (8 × 2 no juiz), mas ~5 s a mais
+  de caixa de texto bloqueada em todo turno. Vale reavaliar se o input deixar
+  de esperar pelos painéis.
+- **`low` no chat** — melhor que `none` (5 × 2) mas dobra a espera pelo primeiro
+  caractere. Na abertura (`turn`), `low` grudou duas perguntas numa só em 3 de 5
+  aberturas; `medium`, em nenhuma.
+
+> Toda chamada deixa uma linha `[llm]` no log do servidor — modelo, provedor,
+> tokens (inclusive de cache e de raciocínio), custo em US$ e latência. É por
+> ela que se confere em produção o que o benchmark previu. Para avaliar um
+> modelo novo: `npm run bench:models -- run <rótulo> --chat <modelo@esforço>
+> --panels <modelo@esforço>`, depois `judge` e `report` (instruções no topo do
+> script; cada rodada custa centavos).
 
 ### Como a resposta chega rápido
 
-Um "reply" são **duas chamadas em paralelo**, não uma:
+Um "reply" são **duas chamadas, uma depois da outra**:
 
 1. `streamText` escreve o texto do Sam — texto puro, sem schema, então ele
    aparece na tela token a token, imediatamente.
-2. `generateObject` monta os painéis (feedback, kit, avaliação, memória).
+2. `generateObject` monta os painéis (feedback, kit, avaliação, memória) quando
+   o Sam termina. Tem que esperar: o kit existe para ajudar o aluno a responder
+   a pergunta que o Sam **acabou** de fazer — gerado em paralelo, ele caía no
+   tópico de abertura da sessão.
 
-São independentes porque todo painel julga as mensagens **anteriores** do aluno,
-que já estão no histórico — nunca a resposta que está sendo escrita. Se os
-painéis falharem, o turno é preservado sem eles: a mensagem que o aluno já leu
-nunca é descartada.
+Se os painéis falharem, o turno é preservado sem eles: a mensagem que o aluno
+já leu nunca é descartada.
 
 Antes, uma única chamada `streamObject` produzia texto e painéis juntos: o
 modelo tinha que se comprometer com a estrutura JSON desde o primeiro token, e
 **nada** chegava à tela até o objeto inteiro estar pronto.
+
+### Cache de prompt
+
+Os system prompts são grandes (~2,7k tokens no chat, ~4,2k nos painéis, ~7k na
+abertura) e quase tudo neles é fixo. Cada prompt é montado em duas partes
+(`SystemPrompt` em `prompt.ts`): a **estável** — persona, instruções e JSON
+Schema, byte a byte igual para todo aluno e todo nível — vem primeiro e é
+marcada como ponto de cache; a **volátil** — o aluno, o nível, a mensagem a
+corrigir, a resposta do Sam — vem depois. O provedor lê a parte estável do
+cache por 1/10 do preço de entrada, para todos os alunos.
+
+Antes, a mensagem do aluno ficava no primeiro quarto do prompt dos painéis, e
+os ~4,5k tokens de instruções atrás dela eram regravados no cache a cada turno
+(nos modelos OpenAI novos, a 1,25× o preço) sem nunca serem lidos.
+
+O app **não** envia `session_id` ao OpenRouter, embora a documentação dele o
+sugira para conversas: medido, ele separa o cache da OpenAI por conversa, e
+cada conversa nova pagava o prompt inteiro de novo (chat 5–7× mais caro).
 
 ### Quando o modelo erra o JSON
 
@@ -149,9 +192,10 @@ Três camadas absorvem isso, da mais barata para a mais cara:
    vírgula tem que vir um membro; se vier o fecha-container, é lixo". Só apaga
    pontuação e fecha brackets, nunca reescreve valor, e revalida antes de
    aceitar. Custo zero.
-3. **Uma nova tentativa** (`withStructuredRetry`) — rede para o que o reparo não
-   cobre. O mesmo prompt quase nunca quebra igual duas vezes. Custa um
-   round-trip, e só no turno que falhou.
+3. **Uma nova tentativa, no modelo reserva** (`generateStructured`) — rede para
+   o que o reparo não cobre. O mesmo prompt quase nunca quebra igual duas vezes
+   — e num modelo diferente, menos ainda. Custa um round-trip, e só no turno que
+   falhou.
 
 Se ainda assim os painéis falharem, o turno é salvo sem eles: a mensagem que o
 aluno já leu na tela nunca é descartada.
@@ -345,12 +389,14 @@ src/
                              # ForgotForm,ResetForm,ChangePasswordForm}...
   lib/
     ai/
-      provider.ts            # OpenRouter (openai/gpt-5.6-luna)
+      provider.ts            # OpenRouter: um modelo por tarefa (MODEL_ROUTES)
+      usage.ts               # linha [llm] por chamada: tokens, cache, custo, latência
       schema.ts              # schemas Zod (turno, memoryUpdates, assessment)
       persona.ts             # QUEM é o tutor (Sam) — o único knob da voz dele
-      prompt.ts              # system prompt + perfil/memória + estado do turno
-      teacher.ts             # chamada generateObject (com perfil + memórias)
-      translatePrompt.ts     # prompt focado do tradutor (lib/ai/translatePrompt.ts)
+      prompt.ts              # system prompts (parte estável + volátil, p/ cache)
+      teacher.ts             # chamadas do chat, painéis, abertura e dica
+      translate.ts           # chamada do tradutor
+      translatePrompt.ts     # prompt focado do tradutor
     auth/
       actions.ts             # register, login, logout, aprovar/rejeitar,
                              # update level/language, forgetMemory,
@@ -374,6 +420,9 @@ src/
     levels.ts                # histerese do nível adaptativo (ver abaixo)
     levelMeta.ts
 drizzle/                     # migrações SQL geradas
+scripts/
+  bench-models.ts            # benchmark de modelos (npm run bench:models)
+  bench-fixtures.ts          # conversas com erros rotulados usadas por ele
 ```
 
 ---
@@ -479,16 +528,11 @@ Coisas que valem a pena e que **não** foram implementadas:
    com a tela parada. `streamObject` deixaria o texto do chat aparecer enquanto
    os painéis ainda estão sendo gerados — é de longe o maior ganho de UX
    disponível, mas mexe no `ChatApp`, na rota e no serviço.
-2. **Prompt caching.** O system prompt é grande e ~90% estático em todo turno, e
-   a entrada domina o custo (~7k tokens de entrada contra ~1k de saída). Cachear
-   a parte fixa cortaria custo e latência. Não foi feito porque depende de o
-   provedor por trás do OpenRouter suportar cache de prompt, e isso precisa ser
-   verificado contra a API real antes.
-3. **`error_patterns` por usuário, não por sessão.** Hoje os padrões recorrentes
+2. **`error_patterns` por usuário, não por sessão.** Hoje os padrões recorrentes
    zeram quando você começa uma conversa nova, então um erro crônico pode nunca
    chegar às 3 ocorrências. Precisa de migração + backfill. (Não confundir com
    `detected_patterns`: aquela é por usuário e permanente, mas guarda os avisos
    **já emitidos** — quem conta as ocorrências até disparar continua sendo esta.)
-4. **Compactação de histórico.** `HISTORY_LIMIT = 24` corta a conversa em cru; em
+3. **Compactação de histórico.** `HISTORY_LIMIT = 24` corta a conversa em cru; em
    papos longos o começo simplesmente desaparece. Um resumo rolante preservaria
    o fio da meada.

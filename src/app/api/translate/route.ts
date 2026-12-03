@@ -1,9 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { generateText } from "ai";
 import { getCurrentUser } from "@/lib/auth/session";
-import { getTeacherModel } from "@/lib/ai/provider";
-import { buildTranslatePrompt } from "@/lib/ai/translatePrompt";
+import { translateForLearner } from "@/lib/ai/translate";
 import { getLanguage, isLanguageCode } from "@/lib/languages";
 
 export const runtime = "nodejs";
@@ -53,15 +51,8 @@ export async function POST(request: Request) {
   const lang = getLanguage(parsed.targetLang);
 
   try {
-    const { text } = await generateText({
-      model: getTeacherModel(),
-      system: buildTranslatePrompt(lang.label),
-      prompt: parsed.text,
-      maxOutputTokens: 600,
-      maxRetries: 2,
-    });
-
-    return NextResponse.json({ translation: text.trim() });
+    const translation = await translateForLearner(parsed.text, lang.label);
+    return NextResponse.json({ translation });
   } catch (error) {
     console.error("[api/translate POST]", error);
     return NextResponse.json(
