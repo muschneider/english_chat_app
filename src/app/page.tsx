@@ -169,7 +169,7 @@ function Hero({
             <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-brand-400 opacity-75" />
             <span className="relative inline-flex h-2 w-2 rounded-full bg-brand-500" />
           </span>
-          Tutor de inglês com IA adaptativa
+          Conversas reais em inglês, com IA
         </span>
 
         <h1 className="mt-5 text-4xl font-extrabold leading-[1.1] tracking-tight text-slate-900 sm:text-5xl lg:text-6xl dark:text-white">
@@ -180,10 +180,10 @@ function Hero({
         </h1>
 
         <p className="mx-auto mt-5 max-w-xl text-lg leading-relaxed text-slate-600 lg:mx-0 dark:text-slate-300">
-          Um professor de IA que conversa com você, entrega um kit de sobrevivência
-          com as palavras certas e corrige só o que importa — do{" "}
+          A cada conversa, uma pessoa nova que você acabou de conhecer — numa
+          cafeteria, na academia, numa viagem. Ela fala no seu nível, do{" "}
           <strong className="font-semibold text-slate-800 dark:text-slate-100">A1 ao C2</strong>,
-          sem travar a conversa.
+          e o app corrige tudo o que você escreve e sugere como continuar.
         </p>
 
         <div className="mt-8 flex flex-col items-center gap-3 sm:flex-row lg:justify-start">
@@ -234,13 +234,13 @@ function ChatPreview() {
         <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3 dark:border-slate-800">
           <div className="flex items-center gap-2.5">
             <span className="grid h-8 w-8 place-items-center rounded-lg bg-gradient-to-br from-brand-500 to-brand-700 text-sm text-white">
-              🗣️
+              ☕
             </span>
             <div>
               <p className="text-xs font-bold text-slate-800 dark:text-slate-100">
-                English Tutor
+                Keiko
               </p>
-              <p className="text-[10px] text-slate-400">online agora</p>
+              <p className="text-[10px] text-slate-400">Cafeteria</p>
             </div>
           </div>
           <span className="inline-flex items-center gap-1.5 rounded-full bg-orange-50 px-2.5 py-0.5 text-[11px] font-semibold text-orange-700 ring-1 ring-orange-200 dark:bg-orange-950/50 dark:text-orange-300 dark:ring-orange-900/60">
@@ -248,63 +248,69 @@ function ChatPreview() {
           </span>
         </div>
 
-        {/* Mock messages */}
+        {/* Mock conversation */}
         <div className="space-y-3 px-4 py-5">
-          {/* Teacher bubble */}
-          <div className="flex max-w-[85%] flex-col gap-2">
-            <div className="rounded-2xl rounded-tl-md bg-slate-100 px-4 py-2.5 text-sm text-slate-700 dark:bg-slate-800 dark:text-slate-200">
-              Hi! Let&apos;s talk about your weekend. What did you get up to?
-            </div>
-            {/* Survival kit */}
-            <div className="rounded-xl border border-brand-100 bg-brand-50/70 p-3 dark:border-brand-900/50 dark:bg-brand-950/30">
-              <p className="mb-1.5 text-[10px] font-bold uppercase tracking-wide text-brand-600 dark:text-brand-300">
-                🧰 Kit de sobrevivência
-              </p>
-              <div className="flex flex-wrap gap-1.5">
-                {["went out", "stayed in", "hung out", "I spent the…"].map((w) => (
-                  <span
-                    key={w}
-                    className="rounded-md bg-white px-2 py-0.5 text-[11px] font-medium text-slate-600 ring-1 ring-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:ring-slate-700"
-                  >
-                    {w}
-                  </span>
-                ))}
-              </div>
-            </div>
-          </div>
+          {/* Scene */}
+          <p className="mx-auto max-w-[90%] rounded-xl border border-slate-200 bg-white/70 px-3 py-2 text-center text-[11px] leading-relaxed text-slate-500 dark:border-slate-700 dark:bg-slate-800/60 dark:text-slate-400">
+            You are in a busy coffee shop. The only free seat is next to someone
+            with a very big dog.
+          </p>
 
           {/* User bubble */}
           <div className="ml-auto max-w-[85%]">
             <div className="rounded-2xl rounded-tr-md bg-brand-600 px-4 py-2.5 text-sm text-white">
-              I go to the beach and we play football.
+              Hi! Your dog is so cute. How old he have?
             </div>
           </div>
 
-          {/* Feedback card */}
-          <div className="max-w-[90%] rounded-xl border border-emerald-200 bg-emerald-50/70 p-3 dark:border-emerald-900/50 dark:bg-emerald-950/30">
-            <p className="mb-2 text-[10px] font-bold uppercase tracking-wide text-emerald-700 dark:text-emerald-300">
-              ✅ Feedback
+          {/* Correction card */}
+          <div className="max-w-[90%] rounded-xl border border-amber-200 bg-amber-50/60 p-3 dark:border-amber-900/50 dark:bg-amber-950/30">
+            <p className="mb-1.5 text-[10px] font-bold uppercase tracking-wide text-amber-700 dark:text-amber-300">
+              ✎ Correction
             </p>
-            <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+            <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-300">
+              Hi! Your dog is so cute. How old is he?
+            </p>
+            <p className="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
               <span className="rounded bg-rose-100 px-1 font-medium text-rose-700 line-through dark:bg-rose-950/50 dark:text-rose-300">
-                I go
+                he have
               </span>{" "}
               →{" "}
               <span className="rounded bg-emerald-100 px-1 font-semibold text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300">
-                I went
+                is he
               </span>{" "}
-              ·{" "}
-              <span className="rounded bg-rose-100 px-1 font-medium text-rose-700 line-through dark:bg-rose-950/50 dark:text-rose-300">
-                we play
-              </span>{" "}
-              →{" "}
-              <span className="rounded bg-emerald-100 px-1 font-semibold text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300">
-                we played
-              </span>
+              Para idade, o inglês usa o verbo <em>be</em>, não <em>have</em>.
             </p>
-            <p className="mt-2 text-xs italic text-slate-500 dark:text-slate-400">
-              &ldquo;I went to the beach and we played football.&rdquo;
+          </div>
+
+          {/* Persona bubble */}
+          <div className="max-w-[85%]">
+            <div className="rounded-2xl rounded-tl-md bg-slate-100 px-4 py-2.5 text-sm text-slate-700 dark:bg-slate-800 dark:text-slate-200">
+              Thanks! He&apos;s six, and very lazy. I&apos;m Keiko, by the way.
+              Do you have pets?
+            </div>
+          </div>
+
+          {/* Suggestions */}
+          <div className="max-w-[90%] rounded-xl border border-brand-100 bg-brand-50/70 p-3 dark:border-brand-900/50 dark:bg-brand-950/30">
+            <p className="mb-1.5 text-[10px] font-bold uppercase tracking-wide text-brand-600 dark:text-brand-300">
+              💬 Ways to continue
             </p>
+            <ul className="space-y-1">
+              {[
+                ["A", "Yes, I have a small cat. Her name is Mel."],
+                ["B", "No, but I want a big dog one day!"],
+                ["C", "Nice to meet you, Keiko! Do you come here a lot?"],
+              ].map(([letter, text]) => (
+                <li
+                  key={letter}
+                  className="flex gap-2 text-[11px] text-slate-600 dark:text-slate-300"
+                >
+                  <span className="font-bold text-brand-600 dark:text-brand-300">{letter}</span>
+                  {text}
+                </li>
+              ))}
+            </ul>
           </div>
         </div>
       </div>
@@ -318,10 +324,10 @@ function ChatPreview() {
 
 function StatsStrip() {
   const stats = [
-    { value: "A1 → C2", label: "6 níveis adaptativos" },
-    { value: "Tempo real", label: "Correções na conversa" },
-    { value: "Fala & ouve", label: "Prática de voz nativa" },
-    { value: "24/7", label: "Seu professor sempre online" },
+    { value: "A1 → C2", label: "Sempre no seu nível" },
+    { value: "Tudo", label: "Corrigido e explicado" },
+    { value: "Fala & ouve", label: "Microfone e áudio" },
+    { value: "∞", label: "Uma pessoa nova a cada conversa" },
   ];
   return (
     <section className="mx-auto max-w-6xl px-4 py-10 sm:px-6">
@@ -348,27 +354,33 @@ function StatsStrip() {
 function Features() {
   const features = [
     {
-      icon: <IconKit />,
-      title: "Kit de sobrevivência",
-      body: "Verbos, expressões e conectores prontos para você nunca ficar sem palavra no meio da frase.",
+      icon: <IconPerson />,
+      title: "Uma pessoa nova a cada conversa",
+      body: "Nome, idade, país, profissão, personalidade e hobbies sorteados. Você descobre quem ela é conversando, como na vida real.",
       tint: "brand",
     },
     {
+      icon: <IconPin />,
+      title: "Situações do dia a dia",
+      body: "Cafeteria, academia, aeroporto, festa, trabalho… A cena é sorteada, e é você quem puxa o assunto.",
+      tint: "amber",
+    },
+    {
       icon: <IconLevels />,
-      title: "Níveis adaptativos A1–C2",
-      body: "A quantidade de ajuda sobe e desce sozinha conforme o seu desempenho. Você sempre no ponto certo.",
+      title: "Sempre no seu nível",
+      body: "Só vocabulário e gramática do seu nível ou abaixo, do A1 ao C2. A conversa nunca fica difícil de repente.",
       tint: "emerald",
     },
     {
       icon: <IconCheck />,
-      title: "Correção inteligente",
-      body: "Feedback seletivo: só o que importa, com a versão exata que um nativo usaria no seu lugar.",
+      title: "Tudo o que você escreve, corrigido",
+      body: "Sua frase, a versão corrigida e natural, e a explicação de cada erro em linguagem simples.",
       tint: "sky",
     },
     {
       icon: <IconSteps />,
-      title: "Travou? Ajuda em 3 níveis",
-      body: "Do empurrãozinho à resposta modelo: peça uma dica, uma estrutura ou o exemplo completo.",
+      title: "Três jeitos de continuar",
+      body: "Depois de cada resposta: uma resposta possível, outra com opinião ou experiência, e uma pergunta para devolver.",
       tint: "violet",
     },
     {
@@ -439,22 +451,22 @@ function HowItWorks() {
     {
       n: "1",
       title: "Crie sua conta",
-      body: "Cadastro rápido e gratuito. Em segundos você já tem seu professor pessoal.",
+      body: "Cadastro rápido e gratuito. Escolha o seu nível de inglês e a sua língua nativa.",
     },
     {
       n: "2",
-      title: "Comece a conversar",
-      body: "O tutor puxa assunto e entrega o kit de sobrevivência para você responder sem medo.",
+      title: "Entre na cena",
+      body: "Cada conversa começa numa situação sorteada, com alguém que você acabou de conhecer. Você fala primeiro.",
     },
     {
       n: "3",
-      title: "Receba feedback na hora",
-      body: "Correções seletivas e a versão nativa da sua frase, sem interromper o papo.",
+      title: "Veja a correção",
+      body: "Sua frase, a versão corrigida e a explicação de cada erro — sem interromper o papo.",
     },
     {
       n: "4",
-      title: "Evolua de nível",
-      body: "Conforme você melhora, a ajuda diminui e o desafio cresce — de A1 até C2.",
+      title: "Continue a conversa",
+      body: "Três sugestões no seu nível para responder. Use se quiser — ou escreva do seu jeito.",
     },
   ];
 
@@ -464,7 +476,7 @@ function HowItWorks() {
         <SectionHeading
           eyebrow="Como funciona"
           title="Do primeiro oi ao inglês fluente"
-          subtitle="Quatro passos simples. O resto o tutor faz por você."
+          subtitle="Quatro passos simples. O resto acontece conversando."
         />
         <div className="mt-12 grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
           {steps.map((s, i) => (
@@ -517,8 +529,9 @@ function LevelLadder() {
             Um caminho claro do iniciante ao proficiente
           </h2>
           <p className="mt-3 text-slate-600 dark:text-slate-300">
-            O tutor ajusta a ajuda em cada nível do quadro europeu (CEFR). Você
-            sente a evolução acontecer.
+            Você escolhe o seu nível do quadro europeu (CEFR), e cada pessoa fala
+            exatamente nele. Quando ficar fácil, é só subir um nível nas
+            configurações.
           </p>
         </div>
 
@@ -557,9 +570,9 @@ function Pricing() {
       period: "/mês",
       tagline: "Para experimentar sem compromisso.",
       features: [
-        "Conversa adaptativa A1–C2",
-        "Kit de sobrevivência",
-        "Correções essenciais",
+        "Conversas no seu nível, A1–C2",
+        "Uma pessoa nova a cada conversa",
+        "Correção de tudo o que você escreve",
         "1 conversa por vez",
       ],
       cta: "Criar conta grátis",
@@ -575,7 +588,7 @@ function Pricing() {
         "Tudo do Grátis",
         "Conversas ilimitadas",
         "Voz: falar e ouvir",
-        "Feedback avançado com versão nativa",
+        "Três sugestões de resposta a cada fala",
         "Histórico completo salvo",
       ],
       cta: "Assinar o Pro",
@@ -675,11 +688,15 @@ function Faq() {
   const items = [
     {
       q: "Preciso pagar para começar?",
-      a: "Não. Você cria sua conta gratuitamente e já começa a conversar. O plano Pro libera voz, conversas ilimitadas e feedback avançado quando você quiser acelerar.",
+      a: "Não. Você cria sua conta gratuitamente e já começa a conversar. O plano Pro libera voz e conversas ilimitadas quando você quiser acelerar.",
     },
     {
-      q: "Como a IA adapta o meu nível?",
-      a: "A cada resposta o tutor mede o seu desempenho e ajusta a quantidade de ajuda — do A1 (kit completo + resposta modelo) ao C2 (apenas correções sutis de estilo).",
+      q: "Com quem eu converso?",
+      a: "Com uma pessoa fictícia, criada pela IA para cada conversa: nome, idade, país, profissão, personalidade e hobbies sorteados. Ela age como alguém que você acabou de conhecer — não como professor — e você descobre quem ela é conversando.",
+    },
+    {
+      q: "Como a IA respeita o meu nível?",
+      a: "Você escolhe o nível (A1 a C2) nas configurações. A pessoa usa só vocabulário e gramática do seu nível ou abaixo, e a dificuldade nunca sobe sozinha. As correções e as sugestões seguem o mesmo limite.",
     },
     {
       q: "Funciona no celular?",
@@ -687,11 +704,11 @@ function Faq() {
     },
     {
       q: "A correção não atrapalha a conversa?",
-      a: "Não. O feedback é seletivo: primeiro a conversa flui, depois vêm só as correções que realmente importam, com a versão que um nativo usaria.",
+      a: "Não. A pessoa só conversa; a correção aparece num cartão à parte: sua frase, a versão corrigida e uma explicação simples de cada erro.",
     },
     {
-      q: "Meu progresso fica salvo?",
-      a: "Sim. Suas conversas ficam guardadas com segurança e o seu nível evolui junto com você a cada sessão.",
+      q: "Minhas conversas ficam salvas?",
+      a: "Sim. Suas conversas ficam guardadas com segurança, e você retoma a última de qualquer dispositivo.",
     },
     {
       q: "Meus dados estão seguros?",
@@ -750,8 +767,8 @@ function FinalCta({
           Pronto para destravar o seu inglês?
         </h2>
         <p className="relative mx-auto mt-4 max-w-xl text-brand-100">
-          Junte-se a quem já conversa com confiança. Seu professor de IA está a um
-          clique de distância.
+          Tem sempre alguém novo para conversar, no seu nível, a um clique de
+          distância.
         </p>
         <div className="relative mt-8 flex flex-col items-center justify-center gap-3 sm:flex-row">
           <Link
@@ -785,8 +802,8 @@ function Footer() {
         <div className="lg:col-span-2">
           <Logo />
           <p className="mt-3 max-w-xs text-sm text-slate-500 dark:text-slate-400">
-            Seu professor de inglês com IA adaptativa. Converse, erre sem medo e
-            evolua do A1 ao C2.
+            Conversas em inglês com gente nova, sempre no seu nível. Converse,
+            erre sem medo e evolua do A1 ao C2.
           </p>
         </div>
 
@@ -877,10 +894,17 @@ function SectionHeading({
 /*  Icons                                                                     */
 /* -------------------------------------------------------------------------- */
 
-function IconKit() {
+function IconPerson() {
   return (
     <svg className="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-      <path d="M9 5V3h6v2M4 8h16v11a2 2 0 01-2 2H6a2 2 0 01-2-2V8zM12 12v4M10 14h4" />
+      <path d="M12 12a4 4 0 100-8 4 4 0 000 8zM4 21a8 8 0 0116 0" />
+    </svg>
+  );
+}
+function IconPin() {
+  return (
+    <svg className="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      <path d="M12 21s-7-6.2-7-11.5a7 7 0 0114 0C19 14.8 12 21 12 21zM12 12a2.5 2.5 0 100-5 2.5 2.5 0 000 5z" />
     </svg>
   );
 }

@@ -6,7 +6,7 @@ import { z } from "zod";
  * Language models routinely omit a key entirely instead of writing `"x": null`,
  * especially deep inside a nested object. A bare `.nullable()` treats that as a
  * schema violation and throws away the whole turn — we measured a ~50% failure
- * rate on hint turns purely because `stuckHelp.sampleAnswers` went missing.
+ * rate on one kind of turn purely because a nested optional field went missing.
  *
  * `.default(null)` makes an absent key mean exactly what a written `null` means.
  * The parsed type is unchanged (`T | null`), so nothing downstream has to care.
@@ -16,14 +16,14 @@ const maybe = <T extends z.ZodTypeAny>(schema: T) => schema.nullable().default(n
 /** Same idea for list fields: an omitted array means an empty one, not a failure. */
 const maybeList = <T extends z.ZodTypeAny>(item: T) => z.array(item).default([]);
 
-/** CEFR proficiency levels the adaptive engine moves between. */
+/** CEFR proficiency levels. The learner picks theirs in settings. */
 export const CEFR_LEVELS = ["A1", "A2", "B1", "B2", "C1", "C2"] as const;
 export const cefrLevelSchema = z.enum(CEFR_LEVELS);
 export type CEFRLevel = (typeof CEFR_LEVELS)[number];
 
 /**
- * Levels at which EXPLANATORY text is written in the learner's own language
- * instead of English.
+ * Levels at which the explanation of a mistake is written in the learner's own
+ * language instead of English.
  *
  * A beginner cannot read the explanation of their own mistake in the language
  * they are failing to write — at A1/A2 an English explanation is one more thing
@@ -33,17 +33,17 @@ export type CEFRLevel = (typeof CEFR_LEVELS)[number];
  * This is the single source of truth for that rule: `prompt.ts` uses it to tell
  * the model which language to write in, and the UI uses it to decide whether
  * the "translate" button is still worth showing. The English being TAUGHT
- * (`original`, `corrected`, `nativeVersion`, quoted examples) always stays in
+ * (`original`, `corrected`, quoted examples, suggestions) always stays in
  * English regardless of level.
  */
 export const NATIVE_EXPLANATION_LEVELS = ["A1", "A2"] as const satisfies readonly CEFRLevel[];
 
-/** True when explanatory text for `level` is written in the learner's own language. */
+/** True when explanations for `level` are written in the learner's own language. */
 export function explainsInNativeLanguage(level: CEFRLevel): boolean {
   return (NATIVE_EXPLANATION_LEVELS as readonly CEFRLevel[]).includes(level);
 }
 
-/** Categories used to file the durable facts the tutor remembers about a learner. */
+/** Categories used to file the durable facts remembered about a learner. */
 export const MEMORY_CATEGORIES = [
   "personal",
   "family",
@@ -55,7 +55,7 @@ export const MEMORY_CATEGORIES = [
   "other",
 ] as const;
 
-/** A durable fact about the learner to remember across sessions. */
+/** A durable fact about the learner to remember across conversations. */
 export const memoryUpdateSchema = z.object({
   key: z
     .string()
@@ -71,186 +71,98 @@ export const memoryUpdateSchema = z.object({
 });
 export type MemoryUpdate = z.infer<typeof memoryUpdateSchema>;
 
-/** A periodic, honest estimate of the learner's CEFR level. */
-export const assessmentSchema = maybe(
-  z.object({
-    estimatedLevel: cefrLevelSchema.describe(
-      "Your honest overall CEFR estimate of the learner based on the whole conversation so far.",
-    ),
-    summary: z
-      .string()
-      .describe(
-        "2-3 warm, encouraging sentences explaining the estimate in simple English.",
-      ),
-    strengths: maybeList(z.string()).describe(
-      "2-3 concrete things the learner already does well.",
-    ),
-    focusAreas: maybeList(z.string()).describe(
-      "2-3 concrete, actionable things to improve next.",
-    ),
-  }),
-);
-export type Assessment = z.infer<typeof assessmentSchema>;
-
-/** A single grammar/vocabulary correction of the learner's previous message. */
-export const correctionSchema = z.object({
-  errorType: z
+/** One mistake in the learner's message. */
+export const mistakeSchema = z.object({
+  original: z
     .string()
-    .describe(
-      "A short stable slug for the error category, e.g. 'present_perfect', 'third_person_s', 'article_a_an', 'preposition', 'word_order'. Reuse the SAME slug for the same kind of mistake so patterns can be tracked.",
-    ),
-  original: z.string().describe("The exact wrong fragment the learner wrote."),
-  corrected: z.string().describe("The corrected fragment."),
+    .describe("The wrong part, copied LITERALLY from the learner's message."),
+  corrected: z.string().describe("That same part, fixed."),
   explanation: z
     .string()
     .describe(
-      "Why it was wrong. Max 2 short lines. Simple, friendly. LANGUAGE: at A1/A2 write this in the learner's own language (given in the profile block); at B1 and above write it in English. Either way, English words you quote as examples stay in English.",
+      "Why it was wrong: one or two short, simple sentences, using only grammar ideas the learner knows at their level. A1/A2: written in the learner's own language; B1 and above: in English. English words quoted as examples always stay in English.",
     ),
 });
-export type Correction = z.infer<typeof correctionSchema>;
+export type Mistake = z.infer<typeof mistakeSchema>;
 
-/** Post-answer feedback about the learner's previous message. */
+/** The correction of the learner's newest message. */
 export const feedbackSchema = z.object({
-  // Nothing reads this — the panel derives "are there errors?" from
-  // `corrections.length`. Defaulted so its absence can't discard a turn.
-  hasErrors: z.boolean().default(false),
-  corrections: maybeList(correctionSchema).describe(
-    "Only the MOST IMPORTANT mistakes (max 3). Do not overwhelm the learner. Empty if the message was good.",
+  mistakes: maybeList(mistakeSchema).describe(
+    "EVERY mistake in the message, in the order they appear: grammar, wrong words, unnatural expressions, spelling. Empty when the message is correct.",
   ),
-  grammarTip: maybe(z.string()).describe(
-    "One quick, reusable rule that generalises the corrections above, so the learner takes away a rule instead of a one-off fix. MUST be null whenever 'corrections' is empty — this is a follow-up to a correction, never standalone advice. Same language rule as 'explanation': the learner's own language at A1/A2, English at B1+, with quoted English examples always in English.",
+  corrected: maybe(z.string()).describe(
+    "The learner's WHOLE message, rewritten correctly and naturally, with only vocabulary and grammar at their level or below, keeping their meaning and as much of their wording as possible. Null when there are no mistakes.",
   ),
-  nativeVersion: maybe(z.string()).describe(
-    "How a native speaker would naturally say the learner's whole idea. Null if the learner was already natural.",
+  naturalAlternative: maybe(z.string()).describe(
+    "Only when the message is already correct: a more natural way to say the same thing, if it would genuinely help. Null otherwise — and always null when there are mistakes.",
   ),
-  // The panel already renders this conditionally, so an empty string just means
-  // "no encouragement this turn" — much cheaper than losing the feedback.
-  encouragement: z
-    .string()
-    .default("")
-    .describe(
-      "One short, specific note about what they got RIGHT in the language (a tense they nailed, a natural-sounding phrase). Concrete, not cheerleading — never 'Great job!' or 'You're doing great!'.",
-    ),
 });
 export type Feedback = z.infer<typeof feedbackSchema>;
 
-/** The 'survival kit' shown BEFORE the learner answers. */
-export const toolkitSchema = z.object({
-  usefulVerbs: maybeList(z.string()).describe("Relevant verbs for the answer."),
-  usefulExpressions: maybeList(z.string()).describe(
-    "Common expressions/sentence frames the learner can reuse.",
-  ),
-  usefulConnectors: maybeList(z.string()).describe(
-    "Connectors like because, but, although, so, however.",
-  ),
-});
-export type Toolkit = z.infer<typeof toolkitSchema>;
-
-/** Escalating help when the learner is stuck (requested explicitly). */
-export const stuckHelpSchema = maybe(
-  z.object({
-    level: z
-      .number()
-      .int()
-      .min(1)
-      .max(3)
-      .describe("1 = keywords, 2 = sentence starter, 3 = three model answers."),
-    keywords: maybeList(z.string()).describe("Level 1: a few key words only."),
-    sentenceStarter: maybe(z.string()).describe(
-      "Level 2: the beginning of a sentence, e.g. 'I usually...'.",
-    ),
-    sampleAnswers: maybe(
-      z.object({
-        simple: z.string(),
-        natural: z.string(),
-        advanced: z.string(),
-      }),
-    ).describe("Level 3: three complete answers of increasing richness."),
-  }),
-);
-export type StuckHelp = z.infer<typeof stuckHelpSchema>;
-
-/** The full structured teacher turn returned by the model. */
-export const teacherTurnSchema = z.object({
-  conversation: z
-    .string()
-    .describe(
-      "Sam texting his friend, in English. Usually 1-2 sentences; sometimes four words; occasionally four or five sentences when there's a real story. React to what they actually said BEFORE anything else, add something of your own (an opinion, a small complaint, what your cat just did), and about three times out of four end with ONE genuine question. Plain text only — no markdown, no lists, no bold, at most a rare emoji. NEVER restate their message back, never praise them for writing, never say 'That's fascinating' / 'I'd love to hear more' / 'thank you for sharing'. NEVER put corrections, tips, vocabulary, sentence frames, model answers or any teaching here — all of that goes in the feedback/toolkit fields. Vary your opening and your length from the previous message. Never wrap up or end the conversation.",
-    ),
-  // `topic` is write-only: the model states it, nothing reads it back (the UI
-  // uses the session's own topic slug). It earns its place as scaffolding, and
-  // its default is arbitrary — a missing key must never cost the learner the turn.
-  topic: z
+/**
+ * Three ideas for the learner's next message. Each one defaults to empty, so
+ * one the model skipped costs that option, not the whole turn.
+ */
+export const suggestionsSchema = z.object({
+  answer: z
     .string()
     .default("")
-    .describe("Short label of the current topic, e.g. 'Travel'."),
-  // The model's answer here is ALWAYS overwritten by the service layer with the
-  // adaptive level these panels were actually generated at (see
-  // `pinPanelLevel` in services/conversation.ts). Asking for it anyway is still
-  // worth the tokens — naming the level before filling the panels keeps the
-  // help calibrated — but the persisted value is the engine's, not the model's,
-  // because the UI now reads it back: it decides from this whether the
-  // correction explanations are already in the learner's own language. Reading
-  // the model's guess there would make an old message render against a level it
-  // was never written for.
-  level: cefrLevelSchema
-    .default("B1")
+    .describe("Option A — a natural, direct answer to the other person's newest message."),
+  another: z
+    .string()
+    .default("")
     .describe(
-      "The adaptive level you are teaching at THIS turn, based on the learner's demonstrated ability.",
+      "Option B — a different answer to it, sharing an opinion or a personal experience.",
     ),
-  toolkit: toolkitSchema.describe(
-    "The survival kit shown in the HELPFUL TOOLKIT panel (never in the chat). Fill richly for A1-A2, lighter for B1, and mostly empty arrays for B2+.",
-  ),
-  miniStructure: maybe(z.string()).describe(
-    "An answer template at the learner's CURRENT level that combines at least two different grammar rules of that level, so it never sits in one tense or one pattern: fixed English words plus slots like '+ past verb', '+ reason'. Provide for A1-C1, null for C2.",
-  ),
-  nextLevelStructure: maybe(z.string()).describe(
-    "A DIFFERENT answer to the same message, one CEFR level ABOVE the current one: at least two rules of that next level that 'miniStructure' does not use, in its own sentence patterns — never the miniStructure frame with a word swapped. Provide for A1-C1, null for C2 (there is no level above).",
-  ),
-  modelAnswer: maybe(z.string()).describe(
-    "A suggested full answer. ONLY for A1. Null for A2 and above.",
-  ),
-  feedback: maybe(feedbackSchema).describe(
-    "Correction of the learner's PREVIOUS message, split across two panels: FEEDBACK (corrections + grammarTip) and LIKE A NATIVE (nativeVersion + encouragement). Never inside 'conversation'. Null on the very first turn (no message yet) and when the turn is a stuck-help response.",
-  ),
-  stuckHelp: stuckHelpSchema.describe(
-    "Set ONLY when the learner asked for help / is stuck. When set, do NOT ask a new question; keep the same current question.",
-  ),
-  // "same" is the adaptive engine's no-op, so an omitted vote simply means
-  // "no evidence this turn" instead of throwing the whole turn away.
-  suggestedLevelChange: z
-    .enum(["up", "down", "same"])
-    .default("same")
+  question: z
+    .string()
+    .default("")
     .describe(
-      "Whether the learner's level should nudge up (doing well), down (struggling), or stay.",
+      "Option C — a natural question the learner could ask the other person, to keep the conversation going.",
     ),
-  memoryUpdates: maybeList(memoryUpdateSchema).describe(
-    "Durable personal facts about the LEARNER revealed in their latest message that must be remembered across sessions (spouse, children, job, employer, city, pets, goals, strong likes/dislikes…). Empty array when nothing durable was revealed. Do NOT store transient small talk or facts about other people unrelated to the learner.",
-  ),
-  assessment: assessmentSchema.describe(
-    "A fresh CEFR level assessment. Fill this ONLY when the tutor state says it is assessment time; otherwise null. Never mention the assessment inside 'conversation'.",
-  ),
 });
-export type TeacherTurn = z.infer<typeof teacherTurnSchema>;
+export type Suggestions = z.infer<typeof suggestionsSchema>;
 
 /**
- * The structured side-panels of a teacher turn, WITHOUT the chat text.
+ * Everything the app shows around a reply that isn't the reply itself, as ONE
+ * structured object: the correction of what the learner wrote, and the ideas
+ * for what they could write next.
  *
- * Why this exists: a tutor "reply" used to be a single `generateObject` call
- * emitting `conversation` + all the panels at once. With a reasoning model
- * that made the chat text invisible until the whole JSON was done, because the
- * model has to commit to JSON structure from the first token. So the reply is
- * now split into two parallel calls:
- *
- *   1. `streamText` — produces `conversation` (free text, streams immediately).
- *   2. `generateObject(panelsSchema)` — produces everything else (the side
- *      panels: toolkit, feedback, assessment, level vote, memory).
- *
- * Each panel field judges the learner's PAST messages (already in `history`),
- * never the new reply text, so it's safe to generate them in parallel with the
- * chat. `hint` and new-session `start` turns keep the original single-call
- * `teacherTurnSchema` path — they're not the hot path, and `start` has no
- * previous message to correct while still needing the toolkit.
+ * The reply is generated separately, as streamed free text — a model that has
+ * to commit to a JSON structure from its first token can't put a single word
+ * on screen until the whole object is done.
  */
-export const panelsSchema = teacherTurnSchema.omit({ conversation: true });
+export const panelsSchema = z.object({
+  feedback: maybe(feedbackSchema).describe(
+    "The correction of the_message_to_correct. Always fill it.",
+  ),
+  suggestions: maybe(suggestionsSchema).describe(
+    "Three ways for the learner to answer the_reply_to_answer. Always fill it.",
+  ),
+  memoryUpdates: maybeList(memoryUpdateSchema).describe(
+    "Durable personal facts about the LEARNER revealed in the_message_to_correct (spouse, children, job, employer, city, pets, goals, strong likes/dislikes…). Empty when nothing durable came up. Nothing about the other person.",
+  ),
+});
 export type Panels = z.infer<typeof panelsSchema>;
+
+/**
+ * One reply of the conversation partner, as stored in `messages.payload` and
+ * sent to the client: what they said, plus the panels that go around it.
+ */
+export interface PersonaTurn {
+  /** What the persona said. */
+  conversation: string;
+  /**
+   * The learner's level when this turn was written. The correction's
+   * explanations are written in their own language at some levels, so the UI
+   * reads this to know which — and an old message keeps rendering right even
+   * after the learner changes level.
+   */
+  level: CEFRLevel;
+  /** The learner message `feedback` judges, verbatim — shown as "Your sentence". */
+  learnerMessage: string;
+  /** Null only when the panels call failed; the reply itself still stands. */
+  feedback: Feedback | null;
+  suggestions: Suggestions | null;
+  memoryUpdates: MemoryUpdate[];
+}

@@ -33,8 +33,8 @@ export default async function PendingPage() {
           ) : (
             <p>
               Olá, <strong>{user.name}</strong>! Sua conta foi criada e está
-              aguardando aprovação de um administrador. Você poderá acessar o
-              tutor assim que for liberado.
+              aguardando aprovação de um administrador. Você poderá começar a
+              conversar assim que for liberado.
             </p>
           )}
         </div>

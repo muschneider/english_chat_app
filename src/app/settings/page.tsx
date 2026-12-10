@@ -50,7 +50,7 @@ export default async function SettingsPage() {
             href="/app"
             className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm font-semibold text-slate-600 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
           >
-            ← Ir ao tutor
+            ← Voltar às conversas
           </Link>
           <form action={logoutAction}>
             <button
@@ -102,17 +102,18 @@ export default async function SettingsPage() {
       {/* Memory */}
       <section className="rounded-2xl border border-slate-200 bg-white/80 p-6 shadow-sm backdrop-blur dark:border-slate-800 dark:bg-slate-900/70">
         <h2 className="text-sm font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-          O que o tutor lembra sobre você
+          O que o app sabe sobre você
         </h2>
         <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-          O tutor guarda fatos duráveis que você conta (família, trabalho,
-          objetivos…) para lembrar de você em conversas futuras. Você pode apagar
-          qualquer um.
+          Fatos que você contou nas conversas (família, trabalho, objetivos…).
+          As pessoas com quem você conversa não sabem nada disso — cada uma
+          acabou de te conhecer. O app usa só para que as sugestões de resposta
+          falem da sua vida de verdade. Você pode apagar qualquer um.
         </p>
 
         {memories.length === 0 ? (
           <p className="mt-4 rounded-xl border border-dashed border-slate-300 bg-white/50 px-4 py-6 text-center text-sm text-slate-400 dark:border-slate-700 dark:bg-slate-900/40 dark:text-slate-500">
-            Nada guardado ainda. Conforme você conversa, o tutor vai te conhecendo.
+            Nada guardado ainda. Conforme você conversa, o app vai te conhecendo.
           </p>
         ) : (
           <ul className="mt-4 space-y-2">

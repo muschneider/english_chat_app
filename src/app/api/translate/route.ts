@@ -15,8 +15,8 @@ const bodySchema = z.object({
 
 /**
  * POST /api/translate -> translate a short English string into the learner's
- * native language. Used on demand by the FEEDBACK, HELPFUL TOOLKIT and tutor
- * response panels.
+ * native language. Used on demand by the scene card, the persona's replies and
+ * the explanations in the correction card.
  *
  * NOTE: the learner's own `nativeLanguage` from the session is the source of
  * truth — the client passes it back in `targetLang` so we never persist a

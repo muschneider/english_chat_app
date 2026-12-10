@@ -9,19 +9,18 @@ import {
  *
  * They are routed separately because they want different things from a model:
  *
- * - `chat`       — Sam's streamed reply. The one call the learner watches, so
- *                  time-to-first-character rules, then voice.
- * - `panels`     — the structured side panels of a normal reply (feedback,
- *                  toolkit, answer structures, memory, level vote). Accuracy and
- *                  valid JSON — and speed again, since the input box stays
- *                  disabled until it ends.
- * - `panelsDeep` — the same call on the 1-in-6 turns that also carry a CEFR
- *                  assessment: rarer, higher stakes.
- * - `turn`       — `start` and `hint`: one call writing the chat line and the
- *                  panels together as a single JSON object.
- * - `translate`  — the on-demand translate button. Short and trivial.
+ * - `chat`      — the persona's streamed reply. The one call the learner
+ *                 watches, so time-to-first-character rules, then voice.
+ * - `panels`    — what goes around a reply: the correction of the learner's
+ *                 message, the three suggestions, memory. Accuracy and valid
+ *                 JSON — and speed again, since the input box stays disabled
+ *                 until it ends.
+ * - `persona`   — once per conversation: the character sheet and the scene,
+ *                 written around the facts rolled in persona.ts. The learner
+ *                 waits for it after pressing "Nova".
+ * - `translate` — the on-demand translate button. Short and trivial.
  */
-export type ModelTask = "chat" | "panels" | "panelsDeep" | "turn" | "translate";
+export type ModelTask = "chat" | "panels" | "persona" | "translate";
 
 /** OpenRouter's unified `reasoning.effort`. Not every model takes every value. */
 export type ReasoningEffort = "none" | "minimal" | "low" | "medium" | "high";
@@ -61,6 +60,11 @@ export interface ModelCallOptions {
  * pattern drill due), two runs each, every output judged blind against the
  * previous production model by a third lab's model (google/gemini-4-hydrogen).
  *
+ * Those runs predate random personas: they measured the prompts of the old
+ * fixed tutor, and its panels (toolkit, answer structures, assessment). The
+ * calls kept their shape — streamed plain text, one JSON object — so the
+ * choices below still stand, but the numbers are worth re-measuring.
+ *
  *   chat               first char p50/p90   judge (win/loss/tie)
  *   gpt-5.6-luna low   1.3 s / 2.1 s        (previous)
  *   gpt-6-luna none    0.7–1.0 s / 0.8–1.6  13/13/4 over 30 pairs   ← chosen
@@ -82,12 +86,12 @@ export interface ModelCallOptions {
  *                                     at ~1.5x the tokens
  *   meta/muse-ember    4.5 / 7.2 s    92%            6/4/0
  *   gpt-6.1-terra med  17–20 s on the assessment turns, at 10x the cost, for
- *                      a tie with gpt-6-luna — which is why `panelsDeep`
- *                      shares the panels route
+ *                      a tie with gpt-6-luna
  *
- *   turn (start/hint)  gpt-6-luna medium: same wait as before (~5.5 s), 14/14
- *                      valid JSON; at `low` it glued two questions together in
- *                      3 openings out of 5
+ *   persona            not measured yet. gpt-6-luna, which wrote 14/14 valid
+ *                      JSON objects on the old opening turn, at `low`: a
+ *                      character sheet needs invention more than deliberation,
+ *                      and the learner is waiting on it
  *   translate          gpt-6-luna none: 0.7 s instead of 3.4 s
  *
  * A reply turn (chat + panels) costs ~$0.0005 with the shared instructions
@@ -105,14 +109,9 @@ export const MODEL_ROUTES = {
     reasoning: "low",
     fallbacks: ["openai/gpt-5.6-luna"],
   },
-  panelsDeep: {
+  persona: {
     model: "openai/gpt-6-luna",
     reasoning: "low",
-    fallbacks: ["openai/gpt-5.6-luna"],
-  },
-  turn: {
-    model: "openai/gpt-6-luna",
-    reasoning: "medium",
     fallbacks: ["openai/gpt-5.6-luna"],
   },
   translate: {

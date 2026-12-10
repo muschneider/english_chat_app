@@ -2,36 +2,48 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import type { CEFRLevel, TeacherTurn } from "@/lib/ai/schema";
-import type { ClientMessage } from "@/lib/services/conversation";
+import type { CEFRLevel } from "@/lib/ai/schema";
+import type { ClientMessage, ClientSession } from "@/lib/services/conversation";
+import { mentionsName, type SceneView } from "@/lib/scene";
 import type { AppUser } from "@/lib/auth/types";
 import { logoutAction } from "@/lib/auth/actions";
 import { currentDaypart, currentWeekday } from "@/lib/time";
-import type { NewConversationTopic } from "@/lib/topics";
 import { readChatStream } from "@/lib/ai/chat-stream";
 import { MessageBubble } from "./MessageBubble";
 import { TypingIndicator } from "./TypingIndicator";
 import { ChatInput } from "./ChatInput";
-import { StuckHelp } from "./StuckHelp";
 import { LevelBadge } from "./LevelBadge";
 import { ThemeToggle } from "./ThemeToggle";
-import { TopicPicker } from "./TopicPicker";
-import { TUTOR_PERSONA } from "@/lib/ai/persona";
+import { SceneCard } from "./SceneCard";
 
 const STORAGE_KEY = "english-tutor-session-id";
 
+interface SessionPayload {
+  session: ClientSession;
+  messages: ClientMessage[];
+}
+
+/**
+ * Where a turn is: waiting for the first word of the reply, watching it stream
+ * in, or waiting for the correction and the suggestions that go around it.
+ */
+type Phase = "idle" | "waiting" | "streaming" | "reviewing";
+
 export function ChatApp({ user }: { user: AppUser }) {
   const [sessionId, setSessionId] = useState<string | null>(null);
+  const [scene, setScene] = useState<SceneView | null>(null);
   const [messages, setMessages] = useState<ClientMessage[]>([]);
   const [level, setLevel] = useState<CEFRLevel>(user.englishLevel);
   const [booting, setBooting] = useState(true);
-  const [sending, setSending] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const [phase, setPhase] = useState<Phase>("idle");
   const [error, setError] = useState<string | null>(null);
-  const [stuck, setStuck] = useState<TeacherTurn["stuckHelp"]>(null);
-  const [hintLevel, setHintLevel] = useState(0);
 
-  const scrollRef = useRef<HTMLDivElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
+  const booted = useRef(false);
+
+  const sending = phase !== "idle";
+  const loading = booting || creating;
 
   const scrollToBottom = useCallback(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
@@ -39,142 +51,106 @@ export function ChatApp({ user }: { user: AppUser }) {
 
   useEffect(() => {
     scrollToBottom();
-  }, [messages, sending, stuck, scrollToBottom]);
+  }, [messages, phase, scrollToBottom]);
 
-  // Boot: resume an existing session or create a new one.
-  //
-  // The conversation is tied to the USER, not to the device:
-  //  1. If this device has a pinned session id in localStorage, use it (fast
-  //     path — keeps the device's "active" chat stable across reloads).
-  //  2. Otherwise, ask the server for the user's most recent conversation.
-  //     This is what makes the chat follow the learner across devices — on
-  //     a phone that has never seen this app before, the tutor picks up
-  //     exactly where it left off on the computer.
-  //  3. Only when the user has no conversations at all do we create a new one.
-  useEffect(() => {
-    let cancelled = false;
-
-    async function boot() {
-      const existing = localStorage.getItem(STORAGE_KEY);
-
-      if (existing) {
-        const res = await fetch(`/api/session?id=${existing}`);
-        if (res.ok) {
-          const data = await res.json();
-          if (cancelled) return;
-          setSessionId(data.session.id);
-          setLevel(data.session.currentLevel);
-          setMessages(data.messages);
-          setBooting(false);
-          return;
-        }
-        // The pinned id is gone (deleted, or belongs to another user) — drop it.
-        localStorage.removeItem(STORAGE_KEY);
-      }
-
-      // Resume the user's most recent conversation from the server.
-      const latest = await fetch("/api/session");
-      if (latest.ok) {
-        const data = await latest.json();
-        if (cancelled) return;
-        localStorage.setItem(STORAGE_KEY, data.session.id);
-        setSessionId(data.session.id);
-        setLevel(data.session.currentLevel);
-        setMessages(data.messages);
-        setBooting(false);
-        return;
-      }
-
-      // First time ever: create a new session.
-      await startNewSession(undefined, cancelled);
-    }
-
-    boot().catch(() => {
-      if (!cancelled) {
-        setError("Could not start the tutor. Check your connection and refresh.");
-        setBooting(false);
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+  const openSession = useCallback((data: SessionPayload) => {
+    localStorage.setItem(STORAGE_KEY, data.session.id);
+    setSessionId(data.session.id);
+    setScene(data.session.scene);
+    setMessages(data.messages);
   }, []);
 
-  async function startNewSession(
-    topic?: NewConversationTopic,
-    cancelled = false,
-  ) {
-    setBooting(true);
-    setError(null);
-    setStuck(null);
-    setHintLevel(0);
+  const requestNewSession = useCallback(async (): Promise<SessionPayload> => {
     const res = await fetch("/api/session", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        daypart: currentDaypart(),
-        weekday: currentWeekday(),
-        ...topic,
-      }),
+      body: JSON.stringify({ daypart: currentDaypart(), weekday: currentWeekday() }),
     });
     if (!res.ok) throw new Error("failed to create session");
-    const data = await res.json();
-    if (cancelled) return;
-    localStorage.setItem(STORAGE_KEY, data.session.id);
-    setSessionId(data.session.id);
-    setLevel(data.session.currentLevel);
-    setMessages([data.message]);
-    setBooting(false);
-  }
+    return res.json();
+  }, []);
 
-  const handleNewConversation = async (topic?: NewConversationTopic) => {
-    if (sending || booting) return;
-    setMessages([]);
+  // Boot: resume a conversation, or start one.
+  //
+  // The conversation is tied to the USER, not to the device:
+  //  1. If this device has a pinned conversation in localStorage, use it (fast
+  //     path — keeps the device's "active" chat stable across reloads).
+  //  2. Otherwise, ask the server for the user's most recent conversation —
+  //     which is what makes the chat follow the learner across devices.
+  //  3. Only when there is none do we start a new one, with a new person.
+  useEffect(() => {
+    // Strict Mode runs effects twice in development, and a second boot would
+    // invent a second person for nothing.
+    if (booted.current) return;
+    booted.current = true;
+
+    async function boot() {
+      const pinned = localStorage.getItem(STORAGE_KEY);
+      if (pinned) {
+        const res = await fetch(`/api/session?id=${encodeURIComponent(pinned)}`);
+        if (res.ok) return openSession(await res.json());
+        // Gone, someone else's, or from before random personas — drop it.
+        localStorage.removeItem(STORAGE_KEY);
+      }
+
+      const latest = await fetch("/api/session");
+      if (latest.ok) return openSession(await latest.json());
+
+      setCreating(true);
+      openSession(await requestNewSession());
+    }
+
+    boot()
+      .catch(() => setError("Could not load the conversation. Check your connection and refresh."))
+      .finally(() => {
+        setBooting(false);
+        setCreating(false);
+      });
+  }, [openSession, requestNewSession]);
+
+  // The current conversation stays on screen until the new one is ready, so a
+  // failure leaves the learner where they were instead of on an empty page.
+  const handleNewConversation = async () => {
+    if (sending || loading) return;
+    setError(null);
+    setCreating(true);
     try {
-      await startNewSession(topic);
+      openSession(await requestNewSession());
     } catch {
-      setError("Could not start a new conversation.");
-      setBooting(false);
+      setError("Could not start a new conversation. Please try again.");
+    } finally {
+      setCreating(false);
     }
   };
 
-  const handleSend = async (textValue: string) => {
+  const handleSend = async (text: string) => {
     if (!sessionId || sending) return;
     setError(null);
-    setStuck(null);
-    setHintLevel(0);
 
     const optimistic: ClientMessage = {
-      id: `temp-${Date.now()}`,
+      id: `temp-user-${Date.now()}`,
       role: "user",
-      content: textValue,
+      content: text,
       payload: null,
       createdAt: new Date().toISOString(),
     };
-    // Streaming: the teacher bubble is created empty and grows as `partial`
-    // events arrive. Once the server finishes persistence, `done` swaps it for
-    // the real persisted message (with id/createdAt + the structured payload
-    // that powers the toolkit/feedback/assessment panels).
-    const tempTeacherId = `temp-teacher-${Date.now()}`;
-    const tempTeacher: ClientMessage = {
-      id: tempTeacherId,
-      role: "teacher",
-      content: "",
-      payload: null,
-      createdAt: new Date().toISOString(),
-    };
-    setMessages((prev) => [...prev, optimistic, tempTeacher]);
-    setSending(true);
+    // The reply bubble only appears with its first word; until then the typing
+    // indicator stands in for it. Once the server has persisted everything,
+    // `done` swaps it for the real message, with its correction and
+    // suggestions.
+    const tempReplyId = `temp-reply-${Date.now()}`;
+    setMessages((prev) => [...prev, optimistic]);
+    setPhase("waiting");
 
+    let finished = false;
+    let failure: string | null = null;
     try {
       const res = await fetch("/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           sessionId,
-          intent: "reply",
-          message: textValue,
+          message: text,
           daypart: currentDaypart(),
           weekday: currentWeekday(),
         }),
@@ -184,74 +160,66 @@ export function ChatApp({ user }: { user: AppUser }) {
       await readChatStream(res, (msg) => {
         switch (msg.type) {
           case "userMessage":
-            // Replace the optimistic user bubble with the persisted one (real id + createdAt).
+            // Swap the optimistic bubble for the persisted one (real id + createdAt).
             setMessages((prev) =>
-              prev.map((m) =>
-                m.id === optimistic.id ? (msg.userMessage as ClientMessage) : m,
-              ),
+              prev.map((m) => (m.id === optimistic.id ? msg.userMessage : m)),
             );
             break;
           case "partial": {
-            const conv = msg.partial.conversation;
-            if (typeof conv === "string" && conv.length > 0) {
-              setMessages((prev) =>
-                prev.map((m) =>
-                  m.id === tempTeacherId ? { ...m, content: conv } : m,
-                ),
-              );
-            }
+            const content = msg.partial.conversation;
+            if (!content) break;
+            setPhase("streaming");
+            setMessages((prev) =>
+              prev.some((m) => m.id === tempReplyId)
+                ? prev.map((m) => (m.id === tempReplyId ? { ...m, content } : m))
+                : [
+                    ...prev,
+                    {
+                      id: tempReplyId,
+                      role: "teacher",
+                      content,
+                      payload: null,
+                      createdAt: new Date().toISOString(),
+                    },
+                  ],
+            );
             break;
           }
+          case "reviewing":
+            setPhase("reviewing");
+            break;
           case "done":
+            finished = true;
             setMessages((prev) => [
-              ...prev.filter((m) => m.id !== tempTeacherId),
-              msg.teacherMessage as ClientMessage,
+              ...prev.filter((m) => m.id !== tempReplyId),
+              msg.teacherMessage,
             ]);
             setLevel(msg.level as CEFRLevel);
             break;
           case "error":
-            setError(msg.error);
+            failure = msg.error;
             break;
         }
       });
     } catch {
-      setError("The tutor could not respond. Please try again.");
-      // Drop the empty teacher bubble if the stream failed before any text.
-      setMessages((prev) => prev.filter((m) => m.id !== tempTeacherId));
+      // Handled below, together with a stream that ended without `done`.
     } finally {
-      setSending(false);
+      if (!finished) {
+        // A reply that was never saved would vanish on reload, so it goes now.
+        setMessages((prev) => prev.filter((m) => m.id !== tempReplyId));
+        setError(failure ?? "Could not get a reply. Please try again.");
+      }
+      setPhase("idle");
     }
   };
 
-  const handleHint = async () => {
-    if (!sessionId || sending) return;
-    setError(null);
-    const nextHint = Math.min(hintLevel + 1, 3);
-    setHintLevel(nextHint);
-    setSending(true);
-    try {
-      const res = await fetch("/api/chat", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          sessionId,
-          intent: "hint",
-          hintLevel: nextHint,
-          daypart: currentDaypart(),
-          weekday: currentWeekday(),
-        }),
-      });
-      if (!res.ok) throw new Error("hint failed");
-      const data = await res.json();
-      setStuck(data.turn?.stuckHelp ?? null);
-    } catch {
-      setError("Could not fetch a hint. Please try again.");
-    } finally {
-      setSending(false);
-    }
-  };
-
-  const lastTeacherId = [...messages].reverse().find((m) => m.role === "teacher")?.id;
+  // The person's name stays hidden until they say it themselves.
+  const introduced =
+    scene !== null &&
+    messages.some((m) => m.role === "teacher" && mentionsName(m.content, scene.personaName));
+  const personaName = introduced && scene ? scene.personaName : null;
+  const avatar = personaName ? personaName.charAt(0).toUpperCase() : "?";
+  const latestReplyId = [...messages].reverse().find((m) => m.role === "teacher")?.id;
   const initial = user.name.trim().charAt(0).toUpperCase() || "?";
 
   return (
@@ -260,14 +228,18 @@ export function ChatApp({ user }: { user: AppUser }) {
       <header className="flex items-center justify-between gap-3 border-b border-slate-200 bg-white/70 px-4 py-3 backdrop-blur dark:border-slate-800 dark:bg-slate-900/60">
         <div className="flex min-w-0 items-center gap-3">
           <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-brand-500 to-brand-700 text-lg text-white shadow-sm">
-            🗣️
+            {scene?.place.emoji ?? "🗣️"}
           </div>
           <div className="min-w-0">
             <h1 className="truncate text-sm font-bold leading-tight text-slate-800 dark:text-slate-100">
-              {TUTOR_PERSONA.name}
+              {personaName ?? scene?.place.label ?? "English Tutor"}
             </h1>
             <p className="truncate text-xs text-slate-500 dark:text-slate-400">
-              {TUTOR_PERSONA.tagline}
+              {!scene
+                ? "Conversas em inglês"
+                : personaName
+                  ? scene.place.label
+                  : "Alguém novo · puxe conversa"}
             </p>
           </div>
         </div>
@@ -305,7 +277,15 @@ export function ChatApp({ user }: { user: AppUser }) {
             </Link>
           )}
 
-          <TopicPicker onStart={handleNewConversation} disabled={sending || booting} />
+          <button
+            type="button"
+            onClick={handleNewConversation}
+            disabled={sending || loading}
+            title="Nova conversa — outra pessoa, outra situação"
+            className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-600 transition hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
+          >
+            + Nova
+          </button>
 
           <div
             className="hidden h-9 w-9 shrink-0 place-items-center rounded-full bg-brand-100 text-sm font-bold text-brand-700 sm:grid dark:bg-brand-900/50 dark:text-brand-200"
@@ -331,30 +311,47 @@ export function ChatApp({ user }: { user: AppUser }) {
       </header>
 
       {/* Chat area */}
-      <div ref={scrollRef} className="scroll-slim flex-1 overflow-y-auto px-3 py-5 sm:px-5">
+      <div className="scroll-slim flex-1 overflow-y-auto px-3 py-5 sm:px-5">
         <div className="mx-auto flex max-w-3xl flex-col gap-4">
-          {booting && (
+          {loading ? (
             <div className="flex flex-col items-center gap-3 pt-16 text-center text-slate-400 dark:text-slate-500">
               <div className="h-10 w-10 animate-spin rounded-full border-2 border-brand-200 border-t-brand-600 dark:border-brand-900 dark:border-t-brand-400" />
-              <p className="text-sm">{TUTOR_PERSONA.name} is typing…</p>
+              <p className="text-sm">{creating ? "Setting the scene…" : "Loading…"}</p>
             </div>
+          ) : (
+            <>
+              {scene && (
+                <SceneCard
+                  scene={scene}
+                  nativeLanguage={user.nativeLanguage}
+                  waitingForFirstMessage={messages.length === 0}
+                />
+              )}
+
+              {messages.map((m) => (
+                <MessageBubble
+                  key={m.id}
+                  message={m}
+                  isLatestReply={m.id === latestReplyId}
+                  avatar={avatar}
+                  personaName={personaName}
+                  nativeLanguage={user.nativeLanguage}
+                />
+              ))}
+
+              {phase === "waiting" && <TypingIndicator avatar={avatar} />}
+
+              {phase === "reviewing" && (
+                <p className="ml-12 flex items-center gap-2 text-xs text-slate-400 dark:text-slate-500">
+                  <span
+                    aria-hidden
+                    className="inline-block h-3 w-3 animate-spin rounded-full border-2 border-slate-200 border-t-brand-500 dark:border-slate-700"
+                  />
+                  Checking your sentence…
+                </p>
+              )}
+            </>
           )}
-
-          {messages.map((m) => (
-            <MessageBubble
-              key={m.id}
-              message={m}
-              isLatestTeacher={m.id === lastTeacherId}
-              sessionId={sessionId}
-              currentLevel={level}
-              onLevelAccepted={setLevel}
-              nativeLanguage={user.nativeLanguage}
-            />
-          ))}
-
-          {stuck && <StuckHelp help={stuck} />}
-
-          {sending && <TypingIndicator />}
 
           {error && (
             <div className="mx-auto rounded-xl border border-rose-200 bg-rose-50 px-4 py-2 text-sm text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300">
@@ -367,14 +364,7 @@ export function ChatApp({ user }: { user: AppUser }) {
       </div>
 
       {/* Input */}
-      {!booting && (
-        <ChatInput
-          onSend={handleSend}
-          onHint={handleHint}
-          disabled={sending}
-          hintLevel={hintLevel}
-        />
-      )}
+      {!loading && sessionId && <ChatInput onSend={handleSend} disabled={sending} />}
     </div>
   );
 }

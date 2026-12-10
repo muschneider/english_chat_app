@@ -5,7 +5,7 @@ import "./globals.css";
 export const metadata: Metadata = {
   title: "English Conversation Tutor",
   description:
-    "Practice English conversation with an adaptive AI tutor: survival kits, scaffolding, and gentle real-time corrections.",
+    "Practice English conversation with someone new every time — always at your level, with every sentence corrected and three ideas for what to say next.",
 };
 
 export const viewport: Viewport = {

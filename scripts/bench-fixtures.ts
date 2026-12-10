@@ -9,8 +9,39 @@
  *
  * None of the learner lines echo the examples inside the prompts — a model
  * that recites a prompt example back would otherwise look great here.
+ *
+ * Every fixture talks to the same persona, BENCH_PERSONA: Sam, the fixed tutor
+ * the app had before random personas. The transcripts were written in his
+ * voice, so he is the one character they stay true to.
  */
+import type { Persona } from "../src/lib/ai/persona";
 import type { CEFRLevel } from "../src/lib/ai/schema";
+
+export const BENCH_PERSONA: Persona = {
+  name: "Sam",
+  gender: "male",
+  age: 34,
+  city: "Lisbon",
+  country: "Portugal",
+  profession: "product designer",
+  appearance:
+    "Tall and thin, with messy brown hair and a short beard. Wears a faded denim jacket over a gray T-shirt, and old running shoes.",
+  personality:
+    "Warm, curious and a bit dry. Teases gently and laughs at himself first. Would rather ask one real question than five polite ones.",
+  background:
+    "Grew up in Portland, Oregon. Moved to Lisbon four years ago and works remotely as a product designer for a US company. Lives in a small apartment with a loud gray cat called Pepper.",
+  interests:
+    "Runs three times a week, badly and reluctantly. Coffee is his one snobbery — he owns a scale for it. Is learning Portuguese and is genuinely bad at it.",
+  currentLife:
+    "Pepper keeps walking across his keyboard during meetings. He just booked a trip to Porto and regrets the 6 a.m. flight. His landlord still hasn't fixed the shower.",
+  opinions:
+    "Pineapple on pizza is fine, actually. Most sci-fi movies peak in the first 40 minutes. Morning people are suspicious.",
+  speakingStyle: "Short sentences. Reacts before he continues. Says 'honestly' a lot.",
+  place: { id: "coffee_shop", emoji: "☕", label: "Cafeteria", en: "a busy coffee shop" },
+  situation: "Working on his laptop with his third coffee, avoiding a design review.",
+  scene:
+    "You are in a busy coffee shop. The only free seat is at a table with someone who is working on a laptop.",
+};
 
 export interface ExpectedError {
   /** What the mistake is, for the report. */
@@ -27,14 +58,9 @@ export interface Fixture {
   level: CEFRLevel;
   name: string;
   memories: { key: string; fact: string; category: "personal" | "family" | "work" | "preferences" }[];
-  /** English topic label, as `topicEnLabel` would produce. */
-  topic: string;
   daypart: "morning" | "afternoon" | "evening" | "night";
   weekday: string;
-  recentErrorScore: number;
-  errorTally: { errorType: string; label: string; count: number }[];
-  assessmentDue?: boolean;
-  /** The transcript before the newest message, oldest first. */
+  /** The transcript before the newest message, oldest first. Empty on a first reply. */
   history: { role: "user" | "assistant"; content: string }[];
   /** The message the learner just sent: what Sam replies to and feedback judges. */
   learnerMessage: string;
@@ -53,11 +79,8 @@ export const FIXTURES: Fixture[] = [
     level: "A1",
     name: "Lucas",
     memories: [{ key: "city", fact: "Lives in Recife", category: "personal" }],
-    topic: "hobbies",
     daypart: "morning",
     weekday: "Saturday",
-    recentErrorScore: 3,
-    errorTally: [{ errorType: "preposition", label: "In saturday → On Saturday", count: 1 }],
     history: [
       {
         role: "assistant",
@@ -85,11 +108,8 @@ export const FIXTURES: Fixture[] = [
     level: "A2",
     name: "Ana",
     memories: [{ key: "mother", fact: "Learned to cook with her mother", category: "family" }],
-    topic: "food and eating",
     daypart: "afternoon",
     weekday: "Tuesday",
-    recentErrorScore: 2,
-    errorTally: [{ errorType: "verb_tense", label: "teach → taught", count: 1 }],
     history: [
       {
         role: "assistant",
@@ -120,16 +140,8 @@ export const FIXTURES: Fixture[] = [
       { key: "job", fact: "Works as a backend developer", category: "work" },
       { key: "children", fact: "Has a son", category: "family" },
     ],
-    topic: "work and career",
     daypart: "evening",
     weekday: "Friday",
-    recentErrorScore: 4,
-    errorTally: [
-      { errorType: "third_person_s", label: "my manager want → wants", count: 3 },
-      { errorType: "verb_tense", label: "fall → fails", count: 2 },
-      { errorType: "preposition", label: "responsible of → responsible for", count: 1 },
-    ],
-    assessmentDue: true,
     history: [
       {
         role: "assistant",
@@ -183,11 +195,8 @@ export const FIXTURES: Fixture[] = [
     level: "B2",
     name: "Carla",
     memories: [{ key: "partner", fact: "Has a boyfriend", category: "family" }],
-    topic: "travel",
     daypart: "night",
     weekday: "Wednesday",
-    recentErrorScore: 1,
-    errorTally: [],
     history: [
       {
         role: "assistant",
@@ -217,11 +226,8 @@ export const FIXTURES: Fixture[] = [
     level: "B1",
     name: "Rafael",
     memories: [],
-    topic: "daily routine",
     daypart: "morning",
     weekday: "Monday",
-    recentErrorScore: 0,
-    errorTally: [],
     history: [
       {
         role: "assistant",
@@ -233,6 +239,21 @@ export const FIXTURES: Fixture[] = [
     samReply:
       "That sounds like the perfect weekend, honestly. What's their town like compared to where you live?",
     expected: [],
+  },
+  {
+    // The learner speaks first, from the scene: Sam's reply must introduce him.
+    id: "a2-first-hello",
+    level: "A2",
+    name: "Bruna",
+    memories: [],
+    daypart: "morning",
+    weekday: "Saturday",
+    history: [],
+    learnerMessage: "Hi! This seat is free? The coffee shop is very full today.",
+    samReply: "Sure, sit down! I'm Sam. Yeah, it's always full on Saturdays. Do you live near here?",
+    expected: [
+      { label: "question word order (Is this seat free?)", anyOf: ["This seat is free", "seat is free"] },
+    ],
   },
 ];
 

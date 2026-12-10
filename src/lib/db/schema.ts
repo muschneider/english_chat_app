@@ -9,7 +9,8 @@ import {
   index,
   unique,
 } from "drizzle-orm/pg-core";
-import type { TeacherTurn, CEFRLevel } from "@/lib/ai/schema";
+import type { PersonaTurn, CEFRLevel } from "@/lib/ai/schema";
+import type { Persona } from "@/lib/ai/persona";
 import { DEFAULT_LANGUAGE } from "@/lib/languages";
 
 export type UserRole = "admin" | "user";
@@ -48,8 +49,9 @@ export const users = pgTable("users", {
     .$type<UserStatus>()
     .default("pending")
     .notNull(),
-  // Self-declared CEFR level chosen at registration and editable in settings.
-  // New conversations start here; the adaptive engine drifts from this baseline.
+  // CEFR level chosen at registration and editable in settings. It is THE
+  // level: every turn of every conversation is written at it, and nothing
+  // changes it except the learner.
   englishLevel: varchar("english_level", { length: 4 })
     .$type<CEFRLevel>()
     .default("A2")
@@ -88,41 +90,41 @@ export const authSessions = pgTable(
 );
 
 /**
- * A conversation session. Each session tracks the learner's current adaptive
- * CEFR level, which drifts up or down as the conversation progresses, and
- * belongs to the user who created it.
+ * A conversation: one learner, one made-up person, one place where they met.
+ *
+ * Several columns below are LEGACY — nothing reads or writes them since random
+ * personas replaced the fixed tutor, the topic picker and the adaptive level.
+ * They stay declared so that dropping them, and the data in them, is a
+ * deliberate migration of its own rather than something `drizzle-kit
+ * generate` slips into the next unrelated one.
  */
 export const sessions = pgTable(
   "sessions",
   {
     id: uuid("id").primaryKey().defaultRandom(),
     userId: uuid("user_id").references(() => users.id, { onDelete: "cascade" }),
+    // The meeting place's label ("Cafeteria"). Nothing displays it yet.
     title: text("title").default("New conversation").notNull(),
+    // The learner's level when the conversation started. Informational: every
+    // turn uses the level in their settings (`users.english_level`).
     currentLevel: varchar("current_level", { length: 4 })
       .$type<CEFRLevel>()
       .default("A2")
       .notNull(),
-    // The conversation subject (a slug from lib/topics). Chosen by the learner
-    // or picked at random when a new conversation starts. Null when the learner
-    // typed their own subject instead of picking one from the list.
+    // The person the learner is talking to, invented when the conversation
+    // started (see lib/ai/persona.ts) and fixed for its whole life — it is what
+    // keeps them the same person from the first message to the last. Null only
+    // on conversations from before random personas, which are never resumed.
+    persona: jsonb("persona").$type<Persona | null>(),
+    // LEGACY: the topic picker's subject (a slug), a typed subject, and the
+    // context the learner gave about it.
     topic: varchar("topic", { length: 32 }),
-    // A subject the learner typed themselves, in their own words. When set it
-    // replaces `topic` everywhere: it is what the tutor is told to talk about
-    // and what titles the conversation.
     customTopic: text("custom_topic"),
-    // Optional background the learner gave about that subject, injected into
-    // every prompt of the conversation so the tutor stays on their situation.
     topicContext: text("topic_context"),
-    // Rolling count of "important" errors in recent turns, used to nudge the
-    // adaptive level down when the learner struggles.
+    // LEGACY: the adaptive level's error score, evidence counter and
+    // assessment cadence.
     recentErrorScore: integer("recent_error_score").default(0).notNull(),
-    // Signed evidence counter for the adaptive level (see lib/levels.ts).
-    // The model suggests up/down every turn; the level only actually moves once
-    // the suggestion has been consistent, so it never swings on one lucky
-    // sentence or one bad typo.
     levelDrift: integer("level_drift").default(0).notNull(),
-    // Learner replies since the last level assessment. When it reaches the
-    // cadence threshold, the tutor runs a fresh CEFR assessment and resets it.
     turnsSinceAssessment: integer("turns_since_assessment").default(0).notNull(),
     createdAt: timestamp("created_at", { withTimezone: true })
       .defaultNow()
@@ -135,10 +137,14 @@ export const sessions = pgTable(
 );
 
 /**
- * Durable, cross-session facts the tutor knows about a learner (name of their
- * spouse, job, city, kids, goals, likes…). Scoped to the USER (not a session)
- * so knowledge persists across every conversation and over long time spans.
- * `key` is a stable slug so a changed fact overwrites the old value.
+ * Durable facts about a learner (name of their spouse, job, city, kids, goals,
+ * likes…), picked up from what they say. Scoped to the USER (not a session) so
+ * they carry across conversations.
+ *
+ * The personas never see them — each one has just met the learner. They feed
+ * the suggestions, so a suggested answer is something the learner could really
+ * say about their own life. `key` is a stable slug so a changed fact overwrites
+ * the old value.
  */
 export const userMemories = pgTable(
   "user_memories",
@@ -167,9 +173,9 @@ export const userMemories = pgTable(
 );
 
 /**
- * Every message exchanged. User messages store plain text in `content`.
- * Teacher messages ALSO store the full structured payload (toolkit, feedback,
- * mini-structure, model answer, level) in `payload`.
+ * Every message exchanged. User messages store plain text in `content`. The
+ * persona's messages (role "teacher", a name from before personas) ALSO store
+ * the panels around them — correction and suggestions — in `payload`.
  */
 export const messages = pgTable(
   "messages",
@@ -180,8 +186,9 @@ export const messages = pgTable(
       .notNull(),
     role: varchar("role", { length: 12 }).$type<"teacher" | "user">().notNull(),
     content: text("content").notNull(),
-    // Structured teacher turn (null for user messages).
-    payload: jsonb("payload").$type<TeacherTurn | null>(),
+    // The persona's turn (null for user messages). Rows from legacy
+    // conversations hold an older shape; those conversations are never loaded.
+    payload: jsonb("payload").$type<PersonaTurn | null>(),
     createdAt: timestamp("created_at", { withTimezone: true })
       .defaultNow()
       .notNull(),
@@ -190,8 +197,9 @@ export const messages = pgTable(
 );
 
 /**
- * Recurring error tracker: how many times each `errorType` has come up in a
- * conversation. Fed back to the model as `error_tally`.
+ * LEGACY: how many times each kind of error came up in a conversation, fed
+ * back to the old panels prompt. Nothing reads or writes it any more; it stays
+ * declared for the same reason as the legacy columns on `sessions`.
  */
 export const errorPatterns = pgTable(
   "error_patterns",

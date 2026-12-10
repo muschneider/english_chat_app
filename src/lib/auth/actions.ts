@@ -2,11 +2,11 @@
 
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
-import { and, desc, eq, ne } from "drizzle-orm";
+import { and, eq, ne } from "drizzle-orm";
 import { createHash } from "node:crypto";
 import { cookies, headers } from "next/headers";
 import { db } from "@/lib/db";
-import { users, sessions, userMemories, authSessions } from "@/lib/db/schema";
+import { users, userMemories, authSessions } from "@/lib/db/schema";
 import type { Theme } from "@/lib/db/schema";
 import type { CEFRLevel } from "@/lib/ai/schema";
 import { hashPassword, verifyPassword } from "./password";
@@ -172,13 +172,11 @@ export async function setThemeAction(theme: Theme): Promise<void> {
 }
 
 /**
- * Update the learner's self-declared English level (used as the baseline for
- * new conversations). When `sessionId` is given (e.g. accepting an in-chat
- * assessment suggestion), the live conversation is nudged to the new level too.
+ * Update the learner's English level. Every turn reads it fresh, so it applies
+ * from their very next message — in the conversation they're in, too.
  */
 export async function updateEnglishLevelAction(
   level: CEFRLevel,
-  sessionId?: string,
 ): Promise<{ ok: boolean; level: CEFRLevel } | { ok: false }> {
   const user = await getCurrentUser();
   if (!user) return { ok: false };
@@ -192,38 +190,14 @@ export async function updateEnglishLevelAction(
     .set({ englishLevel: normalized, updatedAt: new Date() })
     .where(eq(users.id, user.id));
 
-  // Apply to a live conversation so the change is visible immediately: the
-  // explicit session (e.g. accepting an in-chat suggestion), or otherwise the
-  // learner's most recent conversation (e.g. saving from settings).
-  let targetSessionId = sessionId;
-  if (!targetSessionId) {
-    const [latest] = await db
-      .select({ id: sessions.id })
-      .from(sessions)
-      .where(eq(sessions.userId, user.id))
-      .orderBy(desc(sessions.updatedAt))
-      .limit(1);
-    targetSessionId = latest?.id;
-  }
-
-  if (targetSessionId) {
-    // Clear the adaptive evidence too: an explicit choice by the learner is a
-    // fresh start. Leaving stale drift behind could immediately drag the level
-    // away from what they just picked.
-    await db
-      .update(sessions)
-      .set({ currentLevel: normalized, levelDrift: 0, updatedAt: new Date() })
-      .where(and(eq(sessions.id, targetSessionId), eq(sessions.userId, user.id)));
-  }
-
   revalidatePath("/settings");
   return { ok: true, level: normalized };
 }
 
 /**
- * Update the learner's native language (used by the in-app translator for the
- * tutor response, the feedback and the grammar tip). The change is global to
- * the user, not per session — the next opened panel re-fetches the value.
+ * Update the learner's native language (the language of the explanations at
+ * A1/A2, and of the in-app translator). The change is global to the user, not
+ * per conversation.
  */
 export async function updateNativeLanguageAction(
   nativeLanguage: string,

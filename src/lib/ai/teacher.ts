@@ -6,7 +6,7 @@ import {
   type ModelMessage,
   type ProviderMetadata,
 } from "ai";
-import { z } from "zod";
+import type { z } from "zod";
 import type { UserMemoryRow } from "@/lib/db/schema";
 import {
   MODEL_ROUTES,
@@ -18,81 +18,44 @@ import {
   type ModelTask,
 } from "./provider";
 import { reportModelCall } from "./usage";
+import { panelsSchema, type Panels } from "./schema";
+import { personaDetailsSchema, type Persona, type PersonaDetails } from "./persona";
 import {
-  panelsSchema,
-  teacherTurnSchema,
-  type Panels,
-  type TeacherTurn,
-} from "./schema";
-import {
-  TEACHER_SYSTEM_PROMPT,
   buildChatSystem,
-  buildContextBlock,
   buildPanelsSystem,
-  buildProfileBlock,
+  buildPersonaSystem,
   type LearnerProfile,
+  type PersonaRequest,
   type SystemPrompt,
   type TurnContext,
 } from "./prompt";
 
-const outputFormatBlock = [
-  "=== OUTPUT FORMAT ===",
-  "Always respond with a single json object (no markdown fences, no prose around it) " +
-    "matching this JSON Schema:",
-  JSON.stringify(z.toJSONSchema(teacherTurnSchema)),
-].join("\n");
+/**
+ * Every model call of a conversation lives here:
+ *
+ *   - `generatePersonaDetails` — once, when the conversation starts.
+ *   - `streamTeacherChat`      — every turn: the persona's reply, streamed.
+ *   - `generateTeacherPanels`  — every turn, after it: correction + suggestions.
+ *
+ * ("Teacher" is a historical name. The persona is deliberately NOT a teacher;
+ * the teaching happens in the panels, around the conversation.)
+ */
 
-export interface GenerateTurnArgs {
+export interface ChatArgs {
+  /** Who is speaking — the whole character sheet, every turn. */
+  persona: Persona;
+  /** The transcript so far, ending with the learner's new message. */
   history: ModelMessage[];
   context: TurnContext;
-  /** Who the learner is — always known, so the tutor never loses their identity. */
-  profile: LearnerProfile;
-  /** Durable, cross-session facts the tutor already knows about the learner. */
-  memories: UserMemoryRow[];
 }
 
-/**
- * The fixed part of a `start` / `hint` turn: the full tutor prompt plus the
- * JSON Schema — the word "json" and the schema are both required by the JSON
- * response format. Identical for every learner, so it is served from the
- * prompt cache (see `SystemPrompt`).
- */
-const TURN_INSTRUCTIONS = [TEACHER_SYSTEM_PROMPT, outputFormatBlock].join("\n\n");
-
-/** Build the system prompt + message list passed to the model for a turn. */
-function buildTurnInput({
-  history,
-  context,
-  profile,
-  memories,
-}: GenerateTurnArgs) {
-  const system: SystemPrompt = {
-    stable: TURN_INSTRUCTIONS,
-    volatile: [
-      buildProfileBlock(profile, memories),
-      buildContextBlock(context),
-      "Now write the json object for this turn, exactly as OUTPUT FORMAT above describes — nothing else.",
-    ].join("\n\n"),
-  };
-
-  // The AI SDK requires at least one message. On the very first turn there is
-  // no learner message yet, so we seed a kickoff instruction. It is phrased as
-  // a stage direction rather than a fake learner line ("let's begin our
-  // lesson") — a seed that sounds like a student asking for class pulls the
-  // model straight back into teacher mode, which is exactly what this app is
-  // trying to avoid.
-  const messages: ModelMessage[] =
-    history.length > 0
-      ? history
-      : [
-          {
-            role: "user",
-            content:
-              "[The chat window just opened. Nothing has been said yet. Send the first message.]",
-          },
-        ];
-
-  return { system, messages };
+export interface PanelsArgs {
+  /** Who the learner is. Only the panels know; the persona has just met them. */
+  profile: LearnerProfile;
+  /** Durable facts about the learner, so suggestions are things they'd say. */
+  memories: UserMemoryRow[];
+  history: ModelMessage[];
+  context: TurnContext;
 }
 
 /** One open `{` or `[`, and what has been written inside it since the last comma. */
@@ -272,9 +235,9 @@ const CALL_OPTIONS = {
  * prompt run twice almost never breaks the same way twice — and run on a
  * different model (the route's first fallback, when it has one) even less so.
  *
- * Costs one extra round-trip, and only on the rare turn that failed. That is
- * always the better trade here: on `start` and `hint` the alternative is an
- * error in the learner's face, and on the panels it's a turn with no feedback.
+ * Costs one extra round-trip, and only on the rare call that failed. That is
+ * always the better trade here: on the panels the alternative is a turn with no
+ * correction, and on a persona it's one written from the roll alone.
  */
 async function generateStructured<SCHEMA extends z.ZodType>(call: {
   task: ModelTask;
@@ -318,68 +281,57 @@ async function generateStructured<SCHEMA extends z.ZodType>(call: {
 }
 
 /**
- * Calls the teacher model and returns the structured teacher turn. The
- * learner's identity + long-term memory and the dynamic tutor state are merged
- * into the system prompt so they never leak into the visible conversation text.
+ * Write the story of a new persona around its roll (see persona.ts). One
+ * structured call; it throws if even the retry fails, and the caller falls
+ * back to a persona built from the roll alone.
  */
-export async function generateTeacherTurn(
-  args: GenerateTurnArgs,
+export async function generatePersonaDetails(
+  request: PersonaRequest,
   options: ModelCallOptions = {},
-): Promise<TeacherTurn> {
-  const { system, messages } = buildTurnInput(args);
-
+): Promise<PersonaDetails> {
   return generateStructured({
-    task: "turn",
-    route: options.route ?? MODEL_ROUTES.turn,
-    schema: teacherTurnSchema,
-    system,
-    messages,
+    task: "persona",
+    route: options.route ?? MODEL_ROUTES.persona,
+    schema: personaDetailsSchema,
+    system: buildPersonaSystem(request),
+    messages: [{ role: "user", content: "Create this person and the scene now." }],
   });
 }
 
-// `streamTeacherTurn` used to live here: one `streamObject(teacherTurnSchema)`
-// call that emitted the chat text and every panel together. It was removed
-// because it made the tutor feel broken — the model has to commit to JSON
-// structure from the very first token, so nothing reached the screen until the
-// whole object was ready (measured at 39.5 s with a reasoning model, 2.9 s
-// with a fast one). The reply path is now split; see below.
-
 // ---------------------------------------------------------------------------
-// Split reply: chat (streamed free text) + panels (one structured object),
-// run in parallel by the service. See `buildChatSystem`/`buildPanelsSystem`
-// for the rationale.
+// A reply is two calls, one after the other: the persona's line (streamed free
+// text), then the panels around it (one structured object).
+//
+// One call used to produce both, as a single streamed JSON object. It made the
+// app feel broken: the model has to commit to JSON structure from its very
+// first token, so nothing reached the screen until the whole object was ready
+// (measured at 39.5 s with a reasoning model, 2.9 s with a fast one).
+//
+// They run in sequence, not in parallel, on purpose: the suggestions are ways
+// to answer the persona's reply, so they can't be written before it exists.
 // ---------------------------------------------------------------------------
 
 /**
- * Stream only the chat reply (the `conversation` text) as free text — no JSON
- * schema, no structured commitment. `onTextDelta` is invoked on every text
- * chunk the model emits, so the chat bubble grows immediately while the
- * side-panels call is still running. Resolves to the full text once finished.
- *
- * This is what makes a tutor "reply" feel instant with a reasoning model: the
- * model doesn't have to commit to JSON structure before writing Sam's line.
+ * Stream the persona's reply as free text — no JSON schema, no structured
+ * commitment. `onTextDelta` is invoked on every chunk the model emits, so the
+ * chat bubble grows immediately. Resolves to the full text once finished.
  */
 export async function streamTeacherChat(
-  args: GenerateTurnArgs,
+  args: ChatArgs,
   onTextDelta: (delta: string) => void,
   options: ModelCallOptions = {},
 ): Promise<string> {
-  const { history, context, profile, memories } = args;
+  const { persona, history, context } = args;
   const route = options.route ?? MODEL_ROUTES.chat;
-  const system = buildChatSystem(profile, memories, context);
+  const system = buildChatSystem(persona, context);
 
-  // On the very first turn there is no learner message yet; seed a kickoff
-  // instruction (mirrors `buildTurnInput` for the combined path).
+  // The learner always speaks first, so there is always a message to answer.
+  // The AI SDK requires at least one, and a seed that reads like a stage
+  // direction keeps the model in the scene if one is ever missing.
   const messages: ModelMessage[] =
     history.length > 0
       ? history
-      : [
-          {
-            role: "user",
-            content:
-              "[The chat window just opened. Nothing has been said yet. Send the first message.]",
-          },
-        ];
+      : [{ role: "user", content: "[They look at you and smile, but don't say anything yet.]" }];
 
   const startedAt = Date.now();
   let firstTextAt: number | undefined;
@@ -389,8 +341,8 @@ export async function streamTeacherChat(
     ...routeCall(route),
     instructions: cachedInstructions(system.stable, system.volatile),
     messages,
-    // Chat text is short by design (1–5 sentences). Plenty of headroom, thinking
-    // included; the model stops as soon as Sam's line is naturally done.
+    // A reply is short by design (1–5 sentences). Plenty of headroom, thinking
+    // included; the model stops as soon as the line is naturally done.
     maxOutputTokens: 2048,
     maxRetries: 2,
   });
@@ -420,38 +372,28 @@ export async function streamTeacherChat(
 }
 
 /**
- * Generate only the structured side-panels (feedback / toolkit / assessment /
- * level vote / memory) as one JSON object. The chat text is
- * produced by a parallel `streamTeacherChat` call. Resolves to the validated
- * `Panels` object once the model finishes.
+ * Generate the panels around a reply — the correction of the learner's message,
+ * the three suggestions, and memory — as one JSON object. Expects
+ * `context.learnerMessage` and `context.personaReply`: the two halves of the
+ * exchange it is about.
  */
 export async function generateTeacherPanels(
-  args: GenerateTurnArgs,
+  args: PanelsArgs,
   options: ModelCallOptions = {},
 ): Promise<Panels> {
   const { history, context, profile, memories } = args;
-  // A CEFR assessment is the panel field that judges the most and comes up the
-  // least (one turn in six), so those turns get their own route.
-  const task: ModelTask = context.assessmentDue ? "panelsDeep" : "panels";
   const system = buildPanelsSystem(profile, memories, context);
 
-  // The panels call receives the SAME history (with the new user message
-  // appended) as the chat call — every panel field judges the learner's
-  // PAST messages, never the reply about to be written.
+  // The transcript is context only: what to correct and what to answer are
+  // both named in the system prompt.
   const messages: ModelMessage[] =
     history.length > 0
       ? history
-      : [
-          {
-            role: "user",
-            content:
-              "[The chat window just opened. Nothing has been said yet. There is no previous message to correct; feedback=null, assessment=null.]",
-          },
-        ];
+      : [{ role: "user", content: context.learnerMessage ?? "" }];
 
   return generateStructured({
-    task,
-    route: options.route ?? MODEL_ROUTES[task],
+    task: "panels",
+    route: options.route ?? MODEL_ROUTES.panels,
     schema: panelsSchema,
     system,
     messages,

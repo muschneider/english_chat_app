@@ -16,10 +16,10 @@ import { useTranslate } from "@/lib/hooks/useTranslate";
  * The button is hidden entirely when the learner's native language is
  * English — there's nothing to translate to.
  *
- * Use this ONLY for the EXPLANATORY text (grammar tip, correction
- * explanation, encouragement, the teacher's spoken line). The actual
- * English vocabulary / verbs / expressions the learner is supposed to learn
- * must stay in English and should NOT be wrapped in this component.
+ * Use this ONLY for text the learner needs to understand (the scene, the
+ * persona's replies, the explanation of a mistake). The English they are
+ * meant to reuse — corrected sentences, the suggested answers — must stay in
+ * English and should NOT be wrapped in this component.
  */
 export function TranslatableText({
   text,

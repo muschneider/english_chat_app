@@ -90,7 +90,7 @@ export default async function AdminPage() {
             href="/app"
             className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm font-semibold text-slate-600 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
           >
-            ← Ir ao tutor
+            ← Voltar às conversas
           </Link>
           <form action={logoutAction}>
             <button

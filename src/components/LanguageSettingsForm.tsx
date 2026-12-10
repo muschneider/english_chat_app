@@ -37,8 +37,9 @@ export function LanguageSettingsForm({ initialLanguage }: { initialLanguage: str
         <span className="font-semibold text-slate-700 dark:text-slate-200">
           {savedMeta ? `${savedMeta.flag} ${savedMeta.label}` : savedLanguage}
         </span>
-        . A resposta do tutor, o feedback e a dica de gramática podem ser
-        traduzidos para ela a qualquer momento.
+        . No A1 e no A2 as explicações das correções vêm nela; nos outros
+        níveis, as falas, as explicações e a cena podem ser traduzidas para ela
+        a qualquer momento.
       </p>
 
       <div className="mt-4 space-y-4">

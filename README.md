@@ -1,69 +1,130 @@
 # English Conversation Tutor
 
-Um app web de **conversação em inglês** onde você conversa com o **Sam** — um
-amigo (de IA) que fala inglês e, sem você perceber, é um ótimo professor. O chat
-é só chat: nenhuma correção, nenhuma dica, nenhum "muito bem!". Toda a pedagogia
-acontece **fora da conversa**, em painéis laterais: um **"kit de sobrevivência"**
-(verbos, expressões, conectores, dica de gramática) antes de você responder e um
-**feedback seletivo** depois. O nível de ajuda sobe e desce sozinho conforme o
-seu desempenho (A1 → C2).
+Um app web de **conversação em inglês**. Cada conversa é com uma **pessoa nova,
+inventada pela IA**, que você acabou de conhecer numa situação do dia a dia —
+uma cafeteria, a academia, o portão de embarque de um voo atrasado, a cozinha
+de uma festa. Você não escolhe com quem fala nem sabe quem é: a tela mostra só
+**a cena**, você puxa o assunto, e descobre nome, idade, trabalho e o resto
+conversando.
 
-Interface estilo mensageiro (WhatsApp/Telegram): Sam à esquerda, você à
+A pessoa só conversa — nunca vira professor. A ajuda vem **em volta** da
+conversa, em cartões: depois de cada mensagem sua, a **correção de tudo** o que
+você escreveu (sua frase → versão corrigida → explicação de cada erro) e **três
+jeitos de continuar** (uma resposta possível, outra com opinião ou experiência,
+e uma pergunta para devolver). Tudo **estritamente no seu nível** (A1 → C2),
+o que você escolhe nas configurações.
+
+Interface estilo mensageiro (WhatsApp/Telegram): a pessoa à esquerda, você à
 direita, input com **microfone** (fala → texto) e botão **ouvir** (texto → fala).
 
 ---
 
-## O tutor como pessoa
+## Com quem você conversa
 
 A maior causa de "cheiro de robô" em chats de IA é a **ausência de um eu
-estável**: sem identidade fixa, o modelo inventa uma pessoa diferente a cada
-turno e nunca consegue ter uma opinião, uma piada recorrente ou uma vida.
+estável**: sem identidade fixa, o modelo inventa uma pessoa ligeiramente
+diferente a cada turno e nunca consegue ter uma opinião, uma piada recorrente
+ou uma vida. A segunda maior é a **falta de variedade**: peça a um modelo "uma
+pessoa aleatória" dez vezes e você conhece a mesma designer de 32 anos que ama
+trilhas e café, dez vezes.
 
-Por isso o tutor é uma pessoa específica, definida em
-[`src/lib/ai/persona.ts`](src/lib/ai/persona.ts):
+Por isso cada pessoa é montada em duas metades
+([`src/lib/ai/persona.ts`](src/lib/ai/persona.ts)):
 
-> **Sam**, 34, de Portland, mora em Lisboa há 4 anos, designer de produto
-> remoto, tem um gato cinzento e barulhento chamado Pepper, corre mal e a
-> contragosto, é esnobe com café — e está **aprendendo português com muita
-> dificuldade**.
+1. **O sorteio, em código** (`rollPersonaSeed`): gênero, idade (25–65), cidade e
+   país, profissão, dois traços de personalidade, dois hobbies e o lugar onde
+   vocês se encontram — com aleatoriedade de verdade, a partir das listas de
+   [`persona-seeds.ts`](src/lib/ai/persona-seeds.ts). O lugar respeita a sua
+   hora local (ninguém abre uma conversa às 23h numa feira), e o sorteio evita
+   os nomes, lugares, cidades e profissões das suas conversas recentes.
+2. **A história, pelo modelo** (`generatePersonaDetails`): uma chamada
+   transforma o sorteio numa pessoa crível — aparência, de onde veio, família, o
+   que está acontecendo na vida dela agora, opiniões que vai defender, jeito de
+   falar — e escreve **a cena** que você lê. A cena mostra o lugar e o momento,
+   no seu nível de inglês, e no máximo um gancho para puxar assunto ("alguém
+   olha de novo o horário no celular"); nunca o nome, a idade, o gênero, a
+   aparência ou o trabalho.
 
-Esse último detalhe é o coração do design: Sam também é um aprendiz sofrendo com
-uma língua. Isso torna a relação recíproca em vez de professor-sobre-aluno e diz
-silenciosamente ao aluno que errar é normal e sobrevivível.
+A ficha inteira fica gravada na conversa (`sessions.persona`) e vai para o
+modelo em todo turno: é ela que mantém a pessoa a mesma do primeiro ao último
+recado. Se a chamada do modelo falhar, a pessoa sai só do sorteio
+(`fallbackPersonaDetails`) — mais simples, mas a conversa começa assim mesmo.
 
-**Quer outro amigo?** Edite só o `TUTOR_PERSONA` — nome, inicial e bio. A voz
-inteira do app muda junto (avatar, header e prompt), sem tocar em mais nada.
+A pessoa fala inglês americano natural (quem não mora nos EUA ganha um motivo
+na história). Países cujo inglês soa claramente diferente (Reino Unido,
+Austrália…) ficam de fora por isso, e Brasil e Portugal ficam de fora para a
+conversa não escorregar para o português.
+
+**Você fala primeiro.** Nada é gerado até a sua primeira mensagem; na primeira
+resposta, a pessoa reage ao que você disse e se apresenta rapidinho (o primeiro
+nome e uma coisinha sobre ela). O cabeçalho só mostra o nome depois que ela o
+disse no chat (`mentionsName` em [`src/lib/scene.ts`](src/lib/scene.ts)).
+
+### Sempre no seu nível
+
+O nível nas configurações é um **limite estrito**, não um alvo: nada o muda
+sozinho, e a conversa nunca fica mais difícil no meio. O prompt não diz só
+"fale simples" — isso sobe de nível em poucos turnos. Ele lista o vocabulário
+de cada nível, a gramática de cada nível **até o seu**, e a gramática do nível
+de cima como proibida (`levelLimit` em `prompt.ts`): o primeiro instinto de um
+nativo é "Have you ever been…?", que é B1. As perguntas que a pessoa faz também
+são das que o seu nível consegue responder (`QUESTION_ROOM`).
+
+A mesma régua vale para a correção (a versão corrigida não "melhora" sua frase
+com inglês mais difícil), para as explicações e para as sugestões.
 
 ### O que faz o chat soar humano
 
-O prompt ([`src/lib/ai/prompt.ts`](src/lib/ai/prompt.ts)) apoia-se nas três
-alavancas que realmente mudam a voz de um modelo — adjetivos abstratos ("seja
-caloroso") não fazem quase nada:
+O prompt do chat ([`src/lib/ai/prompt.ts`](src/lib/ai/prompt.ts)) apoia-se nas
+três alavancas que realmente mudam a voz de um modelo — adjetivos abstratos
+("seja caloroso") não fazem quase nada:
 
 | Alavanca | O que é |
 | --- | --- |
-| **Identidade fixa** | A persona acima, injetada em todo turno. |
-| **Lista de tiques proibidos** | "That's fascinating!", "I'd love to hear more", "thank you for sharing", repetir a frase do aluno de volta, elogiar o aluno por escrever, usar o nome dele toda hora, começar duas mensagens igual, terminar toda mensagem com pergunta, markdown/listas/negrito. |
-| **Exemplos ruim → bom** | 5 pares concretos de resposta má vs. resposta humana, para as situações mais comuns (resposta de uma palavra, notícia ruim, abertura de sessão…). |
+| **Identidade fixa** | A ficha da pessoa, injetada em todo turno. |
+| **Lista de tiques proibidos** | "That's fascinating!", "I'd love to hear more", "thank you for sharing", "Your English is very good!", repetir a frase do aluno de volta, usar o nome dele toda hora, começar duas mensagens igual, terminar toda mensagem com pergunta, markdown/listas/emoji. |
+| **Exemplos ruim → bom** | Pares concretos de resposta má vs. resposta humana para as situações mais comuns (resposta de uma palavra, notícia ruim…), escritos para A2 e marcados como "copie a forma, nunca o conteúdo". |
 
 Mais o que vem junto:
 
-- **Ritmo variável** — a maioria das mensagens tem 1–2 frases, algumas têm quatro
-  palavras, e o modelo é instruído a nunca repetir o formato do turno anterior.
-- **Reciprocidade** — Sam tem opiniões, reclama do calor, conta o que o gato
-  aprontou. Só ~3 em 4 mensagens terminam com pergunta; o resto deixa o assunto
-  respirar. Sem isso vira entrevista.
-- **Input compreensível** — a personalidade não muda com o nível, mas o
-  vocabulário sim: um "amigo totalmente natural" seria ilegível para um A1.
-- **Consciência de tempo** — o tutor recebe o dia da semana, a parte do dia e
-  **há quanto tempo você não escreve** (`describeGap` em `lib/time.ts`), então
-  ele diz "sumido!" depois de três dias em vez de continuar no meio da frase.
-- **Língua nativa** — Sam sabe de onde você é. Serve para naturalidade e, sem
-  aparecer, para antecipar erros típicos de falantes daquela língua.
+- **Ritmo variável** — a maioria das mensagens tem 1–3 frases curtas, algumas
+  têm poucas palavras, e nunca o mesmo formato duas vezes seguidas.
+- **Reciprocidade** — a pessoa conta coisas da vida dela, mostra emoções, tem
+  opiniões, **discorda de vez em quando** (com educação) e faz piada quando
+  cabe. Só ~3 em 4 mensagens terminam com pergunta, e nunca duas perguntas na
+  mesma mensagem. Sem isso vira entrevista.
+- **Iniciativa** — quando um assunto acaba, ela puxa outro: algo da vida dela,
+  algo acontecendo na cena, algo que você disse antes.
+- **Consciência de tempo** — ela recebe o dia da semana, a parte do dia e **há
+  quanto tempo você não escreve** (`describeGap` em `lib/time.ts`).
+- **Estranhos de verdade** — a pessoa não recebe nada sobre você: nem nome, nem
+  memória, nem língua nativa. Ela acabou de te conhecer.
 - **Casos difíceis** — o que fazer quando você escreve em português, responde só
-  "yes", está sendo grosso, conta uma tragédia, ou pergunta se ele é uma IA
-  (resposta: ele **admite honestamente**, em uma linha, sem drama, e segue a
-  conversa — ele nunca finge ser humano).
+  "yes", está sendo grosso, conta uma tragédia, ou pergunta se ela é uma IA
+  (resposta: ela **admite honestamente**, em uma linha, e segue sendo a
+  personagem — nunca insiste que é humana).
+
+### A correção e as sugestões
+
+Depois de cada resposta, uma segunda chamada escreve os cartões
+(`buildPanelsSystem` em `prompt.ts`):
+
+- **Correção** — **todos** os erros da sua mensagem, não só os "importantes":
+  gramática, palavra errada, expressão que um nativo não usaria, ortografia
+  (inclusive apóstrofo e o "I" maiúsculo). Hábitos normais de chat — sem ponto
+  final, primeira letra minúscula — não contam. O cartão mostra **sua frase**
+  exatamente como você escreveu, a **versão corrigida** e natural, e a
+  **explicação** de cada erro em linguagem simples. No A1/A2 as explicações vêm
+  na sua língua nativa (`explainsInNativeLanguage`); do B1 em diante, em inglês,
+  com botão 🌐 de tradução. Se a frase está certa, o cartão diz isso — e mostra
+  um jeito mais natural só quando vale a pena.
+- **Três jeitos de continuar** — Opção A (uma resposta possível), Opção B (outra
+  resposta, com opinião ou experiência) e Opção C (uma pergunta para devolver),
+  sempre sobre o que a pessoa acabou de dizer. São texto, de propósito — não
+  botões que preenchem a caixa: digitar a frase você mesmo é o treino.
+- **Memória** — fatos duráveis sobre você (trabalho, família, cidade…) são
+  guardados e usados **só nas sugestões**, para a resposta sugerida falar da
+  sua vida de verdade. Gerenciável em `/settings`.
 
 ---
 
@@ -82,8 +143,9 @@ Mais o que vem junto:
 ## Qual modelo faz o quê (OpenRouter)
 
 O que o aluno sente não é a qualidade do modelo — é **quanto tempo a tela fica
-parada**. E são duas esperas, não uma: o primeiro caractere do Sam, e os
-painéis (a caixa de texto fica desabilitada até o turno ser persistido). Então a
+parada**. E são duas esperas, não uma: o primeiro caractere da resposta, e os
+cartões de correção e sugestões (a caixa de texto fica desabilitada até o turno
+ser persistido). Então a
 escolha é feita **medindo**, com os prompts e as funções reais do app
 (`npm run bench:models`, em `scripts/bench-models.ts`) — não por reputação nem
 por tabela de preço.
@@ -94,21 +156,26 @@ tentativa de um JSON quebrado).
 
 | Tarefa | Modelo | Raciocínio | Reserva |
 | --- | --- | --- | --- |
-| Chat do Sam (stream) | `openai/gpt-6-luna` | `none` | `anthropic/claude-haiku-5.5` |
-| Painéis (feedback, kit, estruturas, memória) | `openai/gpt-6-luna` | `low` | `openai/gpt-5.6-luna` |
-| Painéis com avaliação (`panelsDeep`) | `openai/gpt-6-luna` | `low` | `openai/gpt-5.6-luna` |
-| Abertura e dica (`turn`) | `openai/gpt-6-luna` | `medium` | `openai/gpt-5.6-luna` |
+| Resposta da pessoa (`chat`, stream) | `openai/gpt-6-luna` | `none` | `anthropic/claude-haiku-5.5` |
+| Correção + sugestões + memória (`panels`) | `openai/gpt-6-luna` | `low` | `openai/gpt-5.6-luna` |
+| Ficha da pessoa e cena (`persona`) | `openai/gpt-6-luna` | `low` | `openai/gpt-5.6-luna` |
 | Tradução | `openai/gpt-6-luna` | `none` | `anthropic/claude-haiku-5.5` |
 
-Medição de dezembro/2026: cinco alunos brasileiros de A1 a B2 (um com a
-mensagem já correta, um com avaliação e drill pendentes), duas rodadas cada, e
-cada saída julgada às cegas contra o modelo anterior por um modelo de um
-terceiro laboratório (`google/gemini-4-hydrogen`):
+Medição de dezembro/2026, **feita antes das pessoas aleatórias** — com os
+prompts do tutor fixo (o "Sam") e os painéis antigos (kit, estruturas,
+avaliação): cinco alunos brasileiros de A1 a B2 (um com a mensagem já correta,
+um com avaliação e drill pendentes), duas rodadas cada, e cada saída julgada às
+cegas contra o modelo anterior por um modelo de um terceiro laboratório
+(`google/gemini-4-hydrogen`). As chamadas mantiveram o formato (texto em stream,
+um objeto JSON), então as escolhas continuam valendo, mas vale medir de novo
+com o benchmark atualizado. A rota `persona` ainda não foi medida: usa o modelo
+que escrevia a antiga abertura (14 de 14 JSON válidos) com esforço `low`, porque
+o aluno espera por ela ao clicar em "Nova".
 
 | | Antes (`gpt-5.6-luna`) | Agora (`gpt-6-luna`) |
 | --- | --- | --- |
 | 1º caractere do chat (p50 / p90) | 1,3 s / 2,1 s | 0,7–1,0 s / 0,8–1,6 s |
-| Voz do Sam (juiz cego) | — | empate: 13 × 13 e 4 empates, em 30 pares |
+| Voz no chat (juiz cego) | — | empate: 13 × 13 e 4 empates, em 30 pares |
 | Painéis prontos (p50 / p90) | 8,5 s / 11,1 s | 4,8 s / 7,5 s |
 | Erros do aluno encontrados | 92% | 100% |
 | Painéis (juiz cego) | — | 6 × 2 (2 empates) e 7 × 2 (1 empate) |
@@ -130,43 +197,53 @@ O que ficou de fora, e por quê:
   de caixa de texto bloqueada em todo turno. Vale reavaliar se o input deixar
   de esperar pelos painéis.
 - **`low` no chat** — melhor que `none` (5 × 2) mas dobra a espera pelo primeiro
-  caractere. Na abertura (`turn`), `low` grudou duas perguntas numa só em 3 de 5
-  aberturas; `medium`, em nenhuma.
+  caractere.
 
 > Toda chamada deixa uma linha `[llm]` no log do servidor — modelo, provedor,
 > tokens (inclusive de cache e de raciocínio), custo em US$ e latência. É por
 > ela que se confere em produção o que o benchmark previu. Para avaliar um
 > modelo novo: `npm run bench:models -- run <rótulo> --chat <modelo@esforço>
-> --panels <modelo@esforço>`, depois `judge` e `report` (instruções no topo do
-> script; cada rodada custa centavos).
+> --panels <modelo@esforço> --persona <modelo@esforço>`, depois `judge` e
+> `report` (instruções no topo do script; cada rodada custa centavos). As
+> conversas do benchmark são todas com uma pessoa fixa, o antigo Sam
+> (`BENCH_PERSONA` em `scripts/bench-fixtures.ts`), para que os modelos sejam
+> comparados na mesma situação.
 
 ### Como a resposta chega rápido
 
-Um "reply" são **duas chamadas, uma depois da outra**:
+Uma mensagem sua dispara **duas chamadas, uma depois da outra**:
 
-1. `streamText` escreve o texto do Sam — texto puro, sem schema, então ele
+1. `streamText` escreve a resposta da pessoa — texto puro, sem schema, então ela
    aparece na tela token a token, imediatamente.
-2. `generateObject` monta os painéis (feedback, kit, avaliação, memória) quando
-   o Sam termina. Tem que esperar: o kit existe para ajudar o aluno a responder
-   a pergunta que o Sam **acabou** de fazer — gerado em paralelo, ele caía no
-   tópico de abertura da sessão.
+2. `generateObject` monta a correção, as sugestões e a memória quando a resposta
+   termina. Tem que esperar: as sugestões são jeitos de responder ao que a
+   pessoa **acabou** de dizer. Enquanto isso, a tela mostra "Checking your
+   sentence…" (o evento `reviewing` do stream).
 
-Se os painéis falharem, o turno é preservado sem eles: a mensagem que o aluno
-já leu nunca é descartada.
+Se essa segunda chamada falhar, o turno é preservado sem os cartões: a
+resposta que o aluno já leu nunca é descartada.
 
 Antes, uma única chamada `streamObject` produzia texto e painéis juntos: o
 modelo tinha que se comprometer com a estrutura JSON desde o primeiro token, e
 **nada** chegava à tela até o objeto inteiro estar pronto.
 
+A ficha da pessoa é uma terceira chamada, uma vez por conversa, ao clicar em
+"Nova".
+
 ### Cache de prompt
 
-Os system prompts são grandes (~2,7k tokens no chat, ~4,2k nos painéis, ~7k na
-abertura) e quase tudo neles é fixo. Cada prompt é montado em duas partes
-(`SystemPrompt` em `prompt.ts`): a **estável** — persona, instruções e JSON
-Schema, byte a byte igual para todo aluno e todo nível — vem primeiro e é
-marcada como ponto de cache; a **volátil** — o aluno, o nível, a mensagem a
-corrigir, a resposta do Sam — vem depois. O provedor lê a parte estável do
-cache por 1/10 do preço de entrada, para todos os alunos.
+Os prompts são grandes (medidos: ~2,7k tokens no chat, ~2,3k nas correções,
+~1,5k na ficha da pessoa) e boa parte deles é fixa. Cada prompt é montado em duas
+partes (`SystemPrompt` em `prompt.ts`): a **estável** — instruções e JSON
+Schema, byte a byte igual para todo aluno, toda pessoa e todo nível — vem
+primeiro e é marcada como ponto de cache; a **volátil** — a ficha da pessoa, o
+aluno, o nível, a mensagem a corrigir, a resposta da pessoa — vem depois. O
+provedor lê a parte estável do cache por 1/10 do preço de entrada, para todos
+os alunos.
+
+Por isso a ficha da pessoa fica na parte volátil: muda a cada conversa, e na
+estável invalidaria o cache de todo mundo. Dentro de uma conversa ela não muda,
+e vem antes do que muda a cada turno.
 
 Antes, a mensagem do aluno ficava no primeiro quarto do prompt dos painéis, e
 os ~4,5k tokens de instruções atrás dela eram regravados no cache a cada turno
@@ -187,7 +264,7 @@ Três camadas absorvem isso, da mais barata para a mais cara:
 
 1. **Schema tolerante** (`schema.ts`) — `maybe()`/`maybeList()` fazem chave
    ausente significar `null`/`[]`. Modelos omitem campos nulos o tempo todo;
-   sem isso, um `sampleAnswers` faltando descartava o turno inteiro.
+   sem isso, um campo opcional faltando descartava o turno inteiro.
 2. **Reparo estrutural** (`repairModelJson`) — aplica a regra "depois de uma
    vírgula tem que vir um membro; se vier o fecha-container, é lixo". Só apaga
    pontuação e fecha brackets, nunca reescreve valor, e revalida antes de
@@ -197,8 +274,9 @@ Três camadas absorvem isso, da mais barata para a mais cara:
    — e num modelo diferente, menos ainda. Custa um round-trip, e só no turno que
    falhou.
 
-Se ainda assim os painéis falharem, o turno é salvo sem eles: a mensagem que o
-aluno já leu na tela nunca é descartada.
+Se ainda assim a correção falhar, o turno é salvo sem os cartões: a mensagem
+que o aluno já leu na tela nunca é descartada. Se for a ficha da pessoa, ela
+sai só do sorteio.
 
 ---
 
@@ -255,7 +333,8 @@ O app é protegido por login. O fluxo:
    Vietnamita, Indonésio, Malaio, Filipino) → a conta nasce **`pending`**
    (aguardando aprovação).
 2. Um **admin** aprova/rejeita em **`/admin`**. Só contas **`approved`** (ou o
-   próprio admin) acessam o tutor.
+   próprio admin) acessam as conversas. É assim que filhos e amigos entram: cada
+   um cria a própria conta, com o próprio nível, e o admin aprova.
 3. **Tema claro/escuro** é escolhido pelo botão no cabeçalho e fica salvo **por
    usuário** (coluna `users.theme` + cookie espelho, sem “flash” ao carregar).
 
@@ -373,16 +452,15 @@ As rotas de API declaram `maxDuration = 60`, suficiente para a chamada do LLM
 ```
 src/
   app/
-    api/chat/route.ts       # avança a conversa (resposta ou dica)
-    api/session/route.ts    # cria (com tópico opcional) / carrega sessão
+    api/chat/route.ts       # sua mensagem → resposta em stream + correção/sugestões
+    api/session/route.ts    # cria conversa (pessoa nova) / carrega conversa
     api/translate/route.ts  # traduz um trecho curto para a língua do aluno
     forgot/page.tsx         # pedir link de redefinição de senha
     reset/page.tsx          # definir nova senha a partir do link do e-mail
-    settings/page.tsx       # nível + língua + senha + memória do tutor
+    settings/page.tsx       # nível + língua + senha + memória
     page.tsx, layout.tsx, globals.css
-  components/                # ChatApp, MessageBubble, SurvivalKit, FeedbackCard,
-                             # StuckHelp, AssessmentCard,
-                             # TopicPicker, ChatInput, TranslatableText,
+  components/                # ChatApp, SceneCard, MessageBubble, FeedbackCard,
+                             # SuggestionsCard, ChatInput, TranslatableText,
                              # LanguageSettingsForm, LevelSettingsForm,
                              # auth/{AuthShell,LoginForm,RegisterForm,
                              # ForgotForm,ResetForm,ChangePasswordForm}...
@@ -390,12 +468,15 @@ src/
     ai/
       provider.ts            # OpenRouter: um modelo por tarefa (MODEL_ROUTES)
       usage.ts               # linha [llm] por chamada: tokens, cache, custo, latência
-      schema.ts              # schemas Zod (turno, memoryUpdates, assessment)
-      persona.ts             # QUEM é o tutor (Sam) — o único knob da voz dele
-      prompt.ts              # system prompts (parte estável + volátil, p/ cache)
-      teacher.ts             # chamadas do chat, painéis, abertura e dica
+      schema.ts              # schemas Zod (correção, sugestões, memória) + PersonaTurn
+      persona.ts             # sorteio da pessoa + ficha (o que o modelo escreve)
+      persona-seeds.ts       # as listas do sorteio: lugares, cidades, profissões…
+      prompt.ts              # prompts da ficha, do chat e da correção (estável + volátil)
+      teacher.ts             # as chamadas: ficha, resposta em stream, correção
+      chat-stream.ts         # leitura do stream NDJSON no cliente
       translate.ts           # chamada do tradutor
       translatePrompt.ts     # prompt focado do tradutor
+    scene.ts                 # o que a tela pode saber da pessoa (cena + nome oculto)
     auth/
       actions.ts             # register, login, logout, aprovar/rejeitar,
                              # update level/language, forgetMemory,
@@ -407,98 +488,75 @@ src/
     email/smtp.ts            # wrapper Nodemailer/SMTP (envio do e-mail de reset)
     languages.ts             # lista de línguas nativas suportadas (código + label)
     db/
-      schema.ts              # users, auth_sessions, sessions, messages,
-                             # error_patterns, detected_patterns,
-                             # user_memories, password_reset_tokens
+      schema.ts              # users, auth_sessions, sessions (com a persona),
+                             # messages, user_memories, password_reset_tokens
+                             # (+ tabelas e colunas legadas, sem uso)
       index.ts               # cliente Drizzle + Neon (lazy)
-    services/conversation.ts # orquestra IA + banco + nível + memória + avaliação
-    topics.ts                # 19 tópicos (slug/pt/en) + sorteio +
-                             # assunto/contexto livres (limites e sanitização)
+    services/conversation.ts # orquestra IA + banco: criar conversa, turno, memória
     time.ts                  # daypart, weekday e "há quanto tempo você sumiu"
-    levels.ts                # histerese do nível adaptativo (ver abaixo)
+    levels.ts                # níveis até o seu / o nível de cima (para os prompts)
     levelMeta.ts
 drizzle/                     # migrações SQL geradas
 scripts/
   bench-models.ts            # benchmark de modelos (npm run bench:models)
-  bench-fixtures.ts          # conversas com erros rotulados usadas por ele
+  bench-fixtures.ts          # conversas com erros rotulados + a pessoa fixa delas
+  reset-conversations.ts     # apaga todas as conversas (CONFIRM=YES)
 ```
 
 ---
 
 ## Como as funcionalidades mapeiam no código
 
-- **Kit de sobrevivência / mini-estruturas / modelo de resposta** →
-  `SurvivalKit.tsx`, campos `toolkit`/`miniStructure`/`nextLevelStructure`/
-  `modelAnswer` do schema. De A1 a C1 o kit traz **duas estruturas de
-  resposta**: uma no nível atual do aluno e outra, diferente, **um nível acima**
-  (A2 → B1, B1 → B2…), cada uma combinando **pelo menos duas regras** do seu
-  nível — nunca a mesma frase com uma palavra trocada. O prompt nomeia os dois
-  níveis do turno e a gramática típica de cada um (`structuresBlock` em
-  `prompt.ts`). Em C2 não há nível acima, então não há estruturas.
-- **Perguntas com espaço** → para a resposta caber várias regras, a pergunta
-  precisa deixar espaço: um "sim/não" ou "X ou Y?" só rende uma frase num
-  tempo verbal. O Sam prefere perguntas abertas (o que aconteceu, antes vs.
-  agora, por quê, comparação, planos, hipóteses), varia o tipo a cada mensagem
-  e, para cada nível, privilegia as que puxam a gramática do nível atual e do
-  próximo (`QUESTION_ROOM` em `prompt.ts`) — descritas como conversa, nunca
-  como gramática, para ele continuar soando como amigo e não como professor.
-- **Níveis de ajuda adaptativos (A1–C2)** → `prompt.ts` (regras por nível) +
-  `levels.ts` (drift de nível) + gating visual nos componentes.
-  O modelo sugere `up`/`down`/`same` **a cada turno**, mas isso é só um *voto*:
-  `applyLevelSignal()` acumula os votos em `sessions.level_drift` e só move o
-  nível quando a evidência é consistente. Duas assimetrias de propósito:
-  **promover exige 3 sinais, rebaixar exige 2** (ficar sem ajuda desanima, ficar
-  com ajuda demais só é redundante), e um sinal contrário **zera** o momentum,
-  então ruído `up/down/up/down` nunca chega ao limiar. Promoção também é
-  bloqueada enquanto o `recentErrorScore` mostra que o aluno está penando.
-  Antes disso o nível pulava A1 → B1 em dois turnos e o aluno perdia todo o
-  andaime no meio da conversa.
-- **Correção inteligente** → `FeedbackCard.tsx` + `feedback` do schema
-  (correções seletivas, versão nativa, explicação curta).
-- **Travou? Ajuda em 3 níveis** → botão "I'm stuck" → `stuckHelp` → `StuckHelp.tsx`.
+- **"+ Nova" → uma pessoa nova** → `ChatApp.tsx` chama `POST /api/session`, que
+  sorteia e escreve a pessoa (`createSession` em `services/conversation.ts`) e
+  devolve só a cena. Nenhuma mensagem é gerada: a tela mostra o `SceneCard` e
+  espera você falar.
+- **A cena** → `SceneCard.tsx`, com botão 🌐 de tradução. O cliente só recebe o
+  `SceneView` (`lib/scene.ts`): o lugar, o texto da cena e o primeiro nome —
+  que o cabeçalho e o avatar só mostram depois que a pessoa o disse no chat.
+- **O turno** → `POST /api/chat` (`advanceConversationStream`): grava sua
+  mensagem, transmite a resposta da pessoa em NDJSON (`userMessage` →
+  `partial`… → `reviewing` → `done`; ver `lib/ai/chat-stream.ts`), escreve a
+  correção e as sugestões, e grava o turno (`messages.payload`, tipo
+  `PersonaTurn`).
+- **Correção** → `FeedbackCard.tsx`, campo `feedback` do schema (`mistakes`,
+  `corrected`, `naturalAlternative`). A frase do aluno vem do próprio turno
+  (`learnerMessage`), nunca reescrita pelo modelo. Se o modelo listar os erros
+  mas esquecer a versão inteira, o cartão a remonta aplicando as correções.
+- **Três jeitos de continuar** → `SuggestionsCard.tsx`, campo `suggestions`
+  (`answer`, `another`, `question`). Aberto só na resposta mais recente.
+- **Nível estrito** → coluna `users.english_level` (escolhida no `/register`,
+  editável em `/settings`), lida **a cada turno**: mudar o nível vale a partir
+  da próxima mensagem, inclusive na conversa atual. Nada a muda sozinho.
 - **Voz** → Web Speech API (mic e "listen"), client-side, com fallback.
-- **Nível de inglês no cadastro + configurações** → coluna `users.english_level`
-  (escolhido no `/register`, editável em `/settings`). Novas conversas começam
-  nesse nível; o motor adaptativo continua ajustando durante o papo.
 - **Língua nativa + tradução sob demanda** → coluna `users.native_language`
-  (escolhida no `/register`, editável em `/settings`). Também é injetada no
-  prompt: Sam sabe de onde você é e usa isso silenciosamente para antecipar
-  erros típicos de falantes daquela língua. A resposta do tutor,
-  o **feedback** (explicações e mensagem de encorajamento) e a **dica de
-  gramática** do Helpful Toolkit ganham um botão 🌐 que, ao ser clicado,
-  traduz aquele trecho para a língua do aluno via `/api/translate`
-  (`generateText` com prompt focado de tradução, cache client-side).
-  No Feedback e no Toolkit, **só a explicação é traduzida** — os verbos,
-  expressões, conectores, o par errado→correto e a versão "Like a native"
-  continuam em inglês (é o que o aluno está ali para aprender).
-- **Assunto aleatório (ou escolhido)** → `lib/topics.ts` (19 tópicos) +
-  `TopicPicker.tsx` no botão "Nova". Sem escolha, sorteia um; o slug fica em
-  `sessions.topic` e ancora a conversa (`prompt.ts`).
-- **Assunto próprio + contexto** → no mesmo modal, "✏️ Escrever meu assunto"
-  abre um campo de assunto e um de contexto opcional. O texto vai para
-  `sessions.custom_topic` / `sessions.topic_context` (aí `sessions.topic` fica
-  nulo) e é injetado em **todos** os prompts da conversa, não só na abertura.
-  Serve para praticar uma situação real ("reunião de review amanhã, preciso
-  justificar um atraso") em vez de um tema genérico. Como o aluno escreve em
-  português, o prompt marca o texto como sendo na língua nativa dele — o tutor
-  usa o conteúdo e continua respondendo só em inglês, sem repetir o briefing
-  de volta. Limites em `topics.ts` (80 / 600 caracteres), aplicados no
-  servidor por `sanitizeCustomTopic`/`sanitizeTopicContext`.
-- **Avaliação periódica de nível** → a cada 6 respostas (`turns_since_assessment`)
-  o professor devolve `assessment` (nível estimado + pontos fortes/focos) →
-  `AssessmentCard.tsx`, com botão para aplicar a sugestão.
-- **Memória de longo prazo** → tabela `user_memories` (escopo por **usuário**, não
-  por conversa). O professor extrai fatos duráveis (`memoryUpdates`) e eles são
-  reinjetados no prompt em toda sessão — então ele lembra quem é a esposa mesmo
-  um mês depois. Gerenciável em `/settings`.
+  (escolhida no `/register`, editável em `/settings`). Decide a língua das
+  explicações no A1/A2 e ajuda a correção a antecipar erros típicos de falantes
+  daquela língua — só na correção: a pessoa não sabe de onde você é. A cena, as
+  falas e as explicações (do B1 em diante) ganham um botão 🌐 que traduz aquele
+  trecho via `/api/translate` (`generateText` com prompt focado de tradução,
+  cache client-side). O inglês a ser aprendido — a versão corrigida, as
+  sugestões — nunca é traduzido.
+- **Memória** → tabela `user_memories` (escopo por **usuário**, não por
+  conversa). A chamada da correção extrai fatos duráveis (`memoryUpdates`) e
+  eles voltam **só** para as sugestões. Gerenciável em `/settings`.
 - **Consciência de tempo** → o cliente manda o `daypart` e o `weekday` **locais**
-  (o servidor roda em UTC e erraria a saudação); o servidor calcula o silêncio
-  desde a sua última mensagem com `describeGap()`. Gaps abaixo de 10 minutos são
-  ignorados — pausa normal de conversa não merece comentário.
+  (o servidor roda em UTC). Eles escolhem lugares que fazem sentido naquela
+  hora, entram na cena e no chat; o servidor calcula o silêncio desde a sua
+  última mensagem com `describeGap()`. Gaps abaixo de 10 minutos são ignorados.
+- **Conversas antigas** → as do tempo do tutor fixo não têm `persona` e nunca
+  são retomadas: quem abrir o app depois da atualização começa com uma pessoa
+  nova. Os dados delas continuam no banco; para apagá-los, `CONFIRM=YES mise
+  run db:reset-conversations`.
 
-> **Após atualizar:** aplique a migração nova no Neon uma vez —
-> `mise run db:apply` (ou `mise run db:push`). Ela só adiciona colunas/tabela
-> (aditiva, sem perda de dados). A última é `0007` (`detected_patterns`).
+> **Após atualizar:** aplique a migração nova no Neon uma vez, **antes** de
+> publicar o código — `mise run db:apply` (ou `mise run db:push`). A última é
+> `0008` (`sessions.persona`): só adiciona uma coluna, sem perda de dados. As
+> colunas e tabelas que ficaram sem uso (`topic`, `custom_topic`,
+> `topic_context`, `recent_error_score`, `level_drift`,
+> `turns_since_assessment`, `error_patterns`, `detected_patterns`) seguem
+> declaradas em `schema.ts`, marcadas como legadas: apagá-las deve ser uma
+> migração própria, deliberada.
 
 ---
 
@@ -506,10 +564,12 @@ scripts/
 
 Coisas que valem a pena e que **não** foram implementadas:
 
-1. **Streaming da resposta.** Hoje cada turno usa `generateObject` e leva 10–13s
-   com a tela parada. `streamObject` deixaria o texto do chat aparecer enquanto
-   os painéis ainda estão sendo gerados — é de longe o maior ganho de UX
-   disponível, mas mexe no `ChatApp`, na rota e no serviço.
+1. **Lista de conversas.** Só a última conversa é retomada; ao clicar em "Nova",
+   a anterior continua no banco mas some da tela. Com uma pessoa diferente em
+   cada conversa, poder voltar a alguém faz mais sentido do que antes.
 2. **Compactação de histórico.** `HISTORY_LIMIT = 24` corta a conversa em cru; em
    papos longos o começo simplesmente desaparece. Um resumo rolante preservaria
-   o fio da meada.
+   o fio da meada — e o que a pessoa inventou sobre si no caminho.
+3. **Medir de novo.** O benchmark já está atualizado para os prompts novos
+   (`--persona` inclusive), mas os números de `MODEL_ROUTES` são da versão
+   anterior.

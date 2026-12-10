@@ -1,14 +1,10 @@
 "use client";
 
 import { useCallback, useState } from "react";
-import type { CEFRLevel, Feedback, Toolkit } from "@/lib/ai/schema";
 import type { ClientMessage } from "@/lib/services/conversation";
-import { SurvivalKit } from "./SurvivalKit";
 import { FeedbackCard } from "./FeedbackCard";
-import { NativeVersionCard } from "./NativeVersionCard";
-import { AssessmentCard } from "./AssessmentCard";
+import { SuggestionsCard } from "./SuggestionsCard";
 import { TranslatableText } from "./TranslatableText";
-import { TUTOR_PERSONA } from "@/lib/ai/persona";
 
 function SpeakButton({ text }: { text: string }) {
   const [speaking, setSpeaking] = useState(false);
@@ -47,38 +43,24 @@ function SpeakButton({ text }: { text: string }) {
 }
 
 /**
- * Read the grammar tip from wherever this particular turn happens to keep it.
- *
- * It moved from `toolkit.grammarTip` to `feedback.grammarTip` when it stopped
- * being pre-answer advice and became a follow-up to a correction. But
- * `messages.payload` is a jsonb column with a compile-time `$type<TeacherTurn>`
- * cast and no runtime validation, so every row ever written keeps the shape it
- * was written with — turns from before the move still carry the tip on the
- * toolkit, where nothing looks for it any more.
- *
- * Reading both keys costs three lines and keeps old conversations intact; a
- * backfill would mean a migration over the whole message table for a field that
- * only affects scroll-back. Safe to delete once old sessions stop mattering.
+ * One message. A reply from the persona comes with its panels: the correction
+ * of the learner's message above it — it's about what came just before — and
+ * the ideas for answering it below.
  */
-function withLegacyGrammarTip(feedback: Feedback, toolkit: Toolkit): Feedback {
-  if (feedback.grammarTip) return feedback;
-  const legacy = (toolkit as { grammarTip?: string | null }).grammarTip;
-  return legacy ? { ...feedback, grammarTip: legacy } : feedback;
-}
-
 export function MessageBubble({
   message,
-  isLatestTeacher,
-  sessionId = null,
-  currentLevel,
-  onLevelAccepted,
+  isLatestReply,
+  avatar,
+  personaName,
   nativeLanguage,
 }: {
   message: ClientMessage;
-  isLatestTeacher: boolean;
-  sessionId?: string | null;
-  currentLevel?: CEFRLevel;
-  onLevelAccepted?: (level: CEFRLevel) => void;
+  /** The newest reply: the only one whose suggestions start open. */
+  isLatestReply: boolean;
+  /** The persona's initial once they've said their name, "?" before. */
+  avatar: string;
+  /** Null until they've said it. */
+  personaName: string | null;
   nativeLanguage: string;
 }) {
   if (message.role === "user") {
@@ -94,37 +76,26 @@ export function MessageBubble({
   }
 
   const payload = message.payload;
-  const feedback = payload?.feedback
-    ? withLegacyGrammarTip(payload.feedback, payload.toolkit)
-    : null;
+  // Still streaming in: half a sentence is nothing to translate or read aloud.
+  const settled = !message.id.startsWith("temp-");
 
   return (
     <div className="animate-bubble-in space-y-2">
-      {feedback && payload && (
+      {payload?.feedback && (
         <FeedbackCard
-          feedback={feedback}
+          feedback={payload.feedback}
+          sentence={payload.learnerMessage}
           level={payload.level}
           nativeLanguage={nativeLanguage}
-        />
-      )}
-      {feedback && (
-        <NativeVersionCard feedback={feedback} nativeLanguage={nativeLanguage} />
-      )}
-      {payload?.assessment && (
-        <AssessmentCard
-          assessment={payload.assessment}
-          currentLevel={currentLevel ?? payload.assessment.estimatedLevel}
-          sessionId={sessionId}
-          onLevelAccepted={onLevelAccepted}
         />
       )}
 
       <div className="flex items-start gap-3">
         <div
           className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-gradient-to-br from-brand-500 to-brand-700 text-sm font-bold text-white shadow-sm"
-          title={TUTOR_PERSONA.name}
+          title={personaName ?? undefined}
         >
-          {TUTOR_PERSONA.initial}
+          {avatar}
         </div>
         <div className="min-w-0 flex-1">
           <div className="inline-block max-w-full rounded-2xl rounded-tl-sm bg-white px-4 py-2.5 text-slate-800 shadow-sm ring-1 ring-slate-100 dark:bg-slate-800 dark:text-slate-100 dark:ring-slate-700">
@@ -132,28 +103,24 @@ export function MessageBubble({
               {message.content}
             </p>
           </div>
-          <div className="mt-1">
-            <TranslatableText
-              text={message.content}
-              targetLang={nativeLanguage}
-              tone="sky"
-              label="tutor"
-            />
-          </div>
-          <div className="mt-1">
-            <SpeakButton text={message.content} />
-          </div>
+          {settled && (
+            <>
+              <div className="mt-1">
+                <TranslatableText
+                  text={message.content}
+                  targetLang={nativeLanguage}
+                  tone="sky"
+                  label="tradução"
+                />
+              </div>
+              <div className="mt-1">
+                <SpeakButton text={message.content} />
+              </div>
+            </>
+          )}
 
-          {payload && (
-            <SurvivalKit
-              toolkit={payload.toolkit}
-              miniStructure={payload.miniStructure}
-              // Absent, not null, on turns saved before the field existed.
-              nextLevelStructure={payload.nextLevelStructure ?? null}
-              modelAnswer={payload.modelAnswer}
-              level={payload.level}
-              defaultOpen={isLatestTeacher}
-            />
+          {payload?.suggestions && (
+            <SuggestionsCard suggestions={payload.suggestions} defaultOpen={isLatestReply} />
           )}
         </div>
       </div>

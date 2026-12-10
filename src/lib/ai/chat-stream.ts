@@ -1,21 +1,21 @@
 /**
  * Client-side helpers for consuming the NDJSON stream produced by
- * `advanceConversationStream` (POST /api/chat with intent `reply`).
+ * `advanceConversationStream` (POST /api/chat).
  *
  * Everything here is import-safe for the browser bundle: it depends only on the
- * plain `TeacherTurn` schema type (erased at build time) and a lightweight
- * local mirror of `ClientMessage`. Do NOT import server-only modules here.
+ * plain `PersonaTurn` type (erased at build time) and a lightweight local
+ * mirror of `ClientMessage`. Do NOT import server-only modules here.
+ *
+ * The events, in order:
+ *
+ *   userMessage — the learner's message, as persisted (real id and createdAt).
+ *   partial     — repeatedly, the persona's reply so far, growing token by token.
+ *   reviewing   — the reply is complete; the correction and the suggestions are
+ *                 being written.
+ *   done        — everything is persisted: the final message, with its panels.
+ *   error       — instead of `done`, when the turn could not be completed.
  */
-import type { TeacherTurn } from "./schema";
-
-/** Lightweight recursive deep-partial type for streamed teacher turns. */
-export type PartialConversation = {
-  conversation?: string;
-  topic?: string;
-  // …other fields may stream in later, but only `conversation` is read by the
-  // client during streaming — the structured panels only render after `done`.
-  [key: string]: unknown;
-};
+import type { PersonaTurn } from "./schema";
 
 /**
  * Local mirror of `ClientMessage` so the client bundle never pulls the
@@ -25,21 +25,24 @@ export interface ClientMessageLike {
   id: string;
   role: "teacher" | "user";
   content: string;
-  payload: TeacherTurn | null;
+  payload: PersonaTurn | null;
   createdAt: string;
 }
 
-export interface ChatStreamPartial {
-  type: "partial";
-  partial: PartialConversation;
-}
 export interface ChatStreamUserMessage {
   type: "userMessage";
   userMessage: ClientMessageLike;
 }
+export interface ChatStreamPartial {
+  type: "partial";
+  partial: { conversation: string };
+}
+export interface ChatStreamReviewing {
+  type: "reviewing";
+}
 export interface ChatStreamDone {
   type: "done";
-  turn: TeacherTurn;
+  turn: PersonaTurn;
   teacherMessage: ClientMessageLike;
   level: string;
 }
@@ -48,8 +51,9 @@ export interface ChatStreamError {
   error: string;
 }
 export type ChatStreamMessage =
-  | ChatStreamPartial
   | ChatStreamUserMessage
+  | ChatStreamPartial
+  | ChatStreamReviewing
   | ChatStreamDone
   | ChatStreamError;
 

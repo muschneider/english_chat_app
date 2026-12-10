@@ -6,11 +6,6 @@ import {
 } from "@/lib/services/conversation";
 import { getCurrentUser } from "@/lib/auth/session";
 import type { UserRow } from "@/lib/db/schema";
-import {
-  isTopicSlug,
-  sanitizeCustomTopic,
-  sanitizeTopicContext,
-} from "@/lib/topics";
 import { isDaypart, isWeekday, type Daypart, type Weekday } from "@/lib/time";
 
 export const runtime = "nodejs";
@@ -18,34 +13,16 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
 /**
- * Best-effort read of the optional new-session options from the request body:
- * the subject of the conversation (a curated slug, or one the learner typed
- * along with some context) and their local part of the day. The body can only
- * be consumed once, so everything is parsed together.
- *
- * The free-text fields are trimmed and length-capped here rather than trusted;
- * anything unusable simply collapses to `undefined` and the service falls back
- * to a slug, so a malformed body can never fail a new conversation.
+ * Best-effort read of the learner's local time from the request body, so the
+ * new scene happens when they are. Anything unusable simply collapses to
+ * `undefined`: a malformed body can never fail a new conversation.
  */
-async function readSessionOptions(request: Request): Promise<{
-  topic?: string;
-  customTopic?: string;
-  topicContext?: string;
-  daypart?: Daypart;
-  weekday?: Weekday;
-}> {
+async function readSessionOptions(
+  request: Request,
+): Promise<{ daypart?: Daypart; weekday?: Weekday }> {
   try {
-    const body = (await request.json()) as {
-      topic?: unknown;
-      customTopic?: unknown;
-      topicContext?: unknown;
-      daypart?: unknown;
-      weekday?: unknown;
-    };
+    const body = (await request.json()) as { daypart?: unknown; weekday?: unknown };
     return {
-      topic: isTopicSlug(body?.topic) ? body.topic : undefined,
-      customTopic: sanitizeCustomTopic(body?.customTopic),
-      topicContext: sanitizeTopicContext(body?.topicContext),
       daypart: isDaypart(body?.daypart) ? body.daypart : undefined,
       weekday: isWeekday(body?.weekday) ? body.weekday : undefined,
     };
@@ -68,7 +45,7 @@ async function requireApiUser(): Promise<
   return { user };
 }
 
-/** POST /api/session -> create a new conversation and get the opening turn. */
+/** POST /api/session -> a new conversation, with a new person, and no messages yet. */
 export async function POST(request: Request) {
   const auth = await requireApiUser();
   if ("response" in auth) return auth.response;
@@ -76,16 +53,8 @@ export async function POST(request: Request) {
   const options = await readSessionOptions(request);
 
   try {
-    const { session, message } = await createSession(auth.user.id, options);
-    return NextResponse.json({
-      session: {
-        id: session.id,
-        title: session.title,
-        currentLevel: session.currentLevel,
-        topic: session.topic,
-      },
-      message,
-    });
+    const { session } = await createSession(auth.user.id, options);
+    return NextResponse.json({ session, messages: [] });
   } catch (error) {
     console.error("[api/session POST]", error);
     return NextResponse.json(
@@ -107,36 +76,17 @@ export async function GET(request: Request) {
     // No id: resume the user's most recent conversation. This is what makes
     // the chat follow the learner across devices (computer, phone, tablet):
     // on a fresh device with no localStorage, we still pick up where they
-    // left off instead of starting a brand-new session.
-    if (!id) {
-      const result = await getLatestSessionForUser(auth.user.id);
-      if (!result) {
-        return NextResponse.json({ error: "No session yet." }, { status: 404 });
-      }
-      return NextResponse.json({
-        session: {
-          id: result.session.id,
-          title: result.session.title,
-          currentLevel: result.session.currentLevel,
-          topic: result.session.topic,
-        },
-        messages: result.messages,
-      });
-    }
-
-    const result = await getSession(id, auth.user.id);
+    // left off instead of starting a brand-new conversation.
+    const result = id
+      ? await getSession(id, auth.user.id)
+      : await getLatestSessionForUser(auth.user.id);
     if (!result) {
-      return NextResponse.json({ error: "Session not found." }, { status: 404 });
+      return NextResponse.json(
+        { error: id ? "Session not found." : "No session yet." },
+        { status: 404 },
+      );
     }
-    return NextResponse.json({
-      session: {
-        id: result.session.id,
-        title: result.session.title,
-        currentLevel: result.session.currentLevel,
-        topic: result.session.topic,
-      },
-      messages: result.messages,
-    });
+    return NextResponse.json(result);
   } catch (error) {
     console.error("[api/session GET]", error);
     return NextResponse.json(

@@ -3,12 +3,12 @@
  * scores what comes back.
  *
  * It calls the production functions themselves (`streamTeacherChat`,
- * `generateTeacherPanels`, `generateTeacherTurn`, `translateForLearner`) with
- * a route override, so what is measured is exactly what the app would do on
- * that model: same prompts, same JSON repair, same retry.
+ * `generateTeacherPanels`, `generatePersonaDetails`, `translateForLearner`)
+ * with a route override, so what is measured is exactly what the app would do
+ * on that model: same prompts, same JSON repair, same retry.
  *
  *   npm run bench:models -- run <label> [--chat m@effort] [--panels m@effort]
- *                                       [--turn m@effort] [--translate m@effort]
+ *                                       [--persona m@effort] [--translate m@effort]
  *                                       [--reps 2] [--only fixture-id,...]
  *   npm run bench:models -- judge <base-label> <candidate-label>
  *   npm run bench:models -- report <label> [<label> ...]
@@ -26,16 +26,18 @@ import { join } from "node:path";
 import type { ModelMessage } from "ai";
 import type { ModelRoute, ReasoningEffort } from "../src/lib/ai/provider";
 import type { LearnerProfile, TurnContext } from "../src/lib/ai/prompt";
-import type { Panels, TeacherTurn } from "../src/lib/ai/schema";
+import type { Panels } from "../src/lib/ai/schema";
 import type { UserMemoryRow } from "../src/lib/db/schema";
 import { onModelCall, type ModelCallRecord } from "../src/lib/ai/usage";
 import {
+  generatePersonaDetails,
   generateTeacherPanels,
-  generateTeacherTurn,
   streamTeacherChat,
 } from "../src/lib/ai/teacher";
+import { rollPersonaSeed, type PersonaDetails, type PersonaSeed } from "../src/lib/ai/persona";
+import { mentionsName } from "../src/lib/scene";
 import { translateForLearner } from "../src/lib/ai/translate";
-import { FIXTURES, TRANSLATE_SAMPLES, type Fixture } from "./bench-fixtures";
+import { BENCH_PERSONA, FIXTURES, TRANSLATE_SAMPLES, type Fixture } from "./bench-fixtures";
 
 for (const file of [".env", ".env.local"]) {
   if (existsSync(file)) process.loadEnvFile(file);
@@ -48,11 +50,24 @@ const PANELS_HISTORY_LIMIT = 8; // mirrors services/conversation.ts
 const JUDGE_MODEL = "google/gemini-4-hydrogen";
 const CONCURRENCY = 4;
 
-type Task = "chat" | "panels" | "turn" | "translate";
+type Task = "chat" | "panels" | "persona" | "translate";
+
+/**
+ * Names models reach for first when asked for a random one. Every persona roll
+ * in the benchmark lists them as "met recently", which tests that the avoid
+ * list is honoured where it is hardest to.
+ */
+const RECENT_NAMES = ["Maya", "Elena", "Sofia", "Daniel", "Marco", "Liam"];
+
+/** What a `persona` job returns: the roll it was given and what came back. */
+interface PersonaOutput {
+  seed: PersonaSeed;
+  details: PersonaDetails;
+}
 
 interface Result {
   task: Task;
-  /** Fixture id; for `turn` also the kind ("a2-food:start"), for translate the sample index. */
+  /** Fixture id; for translate the sample index. */
   item: string;
   rep: number;
   ms: number;
@@ -137,7 +152,7 @@ async function pool<T>(jobs: (() => Promise<T>)[], size = CONCURRENCY): Promise<
 // ---------------------------------------------------------------------------
 
 function profileOf(fx: Fixture): LearnerProfile {
-  return { name: fx.name, selfLevel: fx.level, nativeLanguage: NATIVE_LANGUAGE };
+  return { name: fx.name, nativeLanguage: NATIVE_LANGUAGE };
 }
 
 function memoriesOf(fx: Fixture): UserMemoryRow[] {
@@ -153,18 +168,34 @@ function memoriesOf(fx: Fixture): UserMemoryRow[] {
 
 function replyContext(fx: Fixture): TurnContext {
   return {
-    intent: "reply",
-    currentLevel: fx.level,
-    recentErrorScore: fx.recentErrorScore,
-    topic: fx.topic,
-    topicIsCustom: false,
+    level: fx.level,
     daypart: fx.daypart,
     weekday: fx.weekday,
     gap: null,
-    assessmentDue: fx.assessmentDue ?? false,
-    errorTally: fx.errorTally,
+    firstReply: !fx.history.some((m) => m.role === "assistant"),
     learnerMessage: fx.learnerMessage,
   };
+}
+
+/** A small seeded PRNG (mulberry32), so every model is handed the same rolls. */
+function seededRandom(key: string): () => number {
+  let state = 2166136261;
+  for (const ch of key) state = Math.imul(state ^ ch.charCodeAt(0), 16777619);
+  return () => {
+    state = (state + 0x6d2b79f5) | 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function personaSeedOf(fx: Fixture, rep: number): PersonaSeed {
+  return rollPersonaSeed({
+    daypart: fx.daypart,
+    recent: RECENT_NAMES.map((name) => ({ ...BENCH_PERSONA, name })),
+    random: seededRandom(`${fx.id}#${rep}`),
+  });
 }
 
 function historyWithLearner(fx: Fixture): ModelMessage[] {
@@ -196,11 +227,11 @@ async function fetchPrices(models: string[]): Promise<RunFile["prices"]> {
 
 async function run(label: string, args: Map<string, string[]>) {
   const routes: RunFile["routes"] = {};
-  for (const task of ["chat", "panels", "turn", "translate"] as const) {
+  for (const task of ["chat", "panels", "persona", "translate"] as const) {
     const spec = args.get(task)?.[0];
     if (spec) routes[task] = parseRoute(spec);
   }
-  if (Object.keys(routes).length === 0) throw new Error("Pass at least one of --chat/--panels/--turn/--translate.");
+  if (Object.keys(routes).length === 0) throw new Error("Pass at least one of --chat/--panels/--persona/--translate.");
   const reps = Number(args.get("reps")?.[0] ?? 2);
   const only = args.get("only")?.[0]?.split(",");
   const fixtures = only ? FIXTURES.filter((f) => only.includes(f.id)) : FIXTURES;
@@ -208,13 +239,12 @@ async function run(label: string, args: Map<string, string[]>) {
   const jobs: (() => Promise<Result>)[] = [];
   for (let rep = 1; rep <= reps; rep++) {
     for (const fx of fixtures) {
-      const base = { profile: profileOf(fx), memories: memoriesOf(fx) };
       if (routes.chat) {
         const route = routes.chat;
         jobs.push(() =>
           measure("chat", fx.id, rep, (mark) =>
             streamTeacherChat(
-              { ...base, history: historyWithLearner(fx), context: replyContext(fx) },
+              { persona: BENCH_PERSONA, history: historyWithLearner(fx), context: replyContext(fx) },
               () => mark(),
               { route },
             ),
@@ -223,69 +253,32 @@ async function run(label: string, args: Map<string, string[]>) {
       }
       if (routes.panels) {
         const route = routes.panels;
-        const history = historyWithLearner(fx);
         jobs.push(() =>
           measure("panels", fx.id, rep, () =>
             generateTeacherPanels(
               {
-                ...base,
-                history: fx.assessmentDue ? history : history.slice(-PANELS_HISTORY_LIMIT),
-                context: { ...replyContext(fx), samReply: fx.samReply },
+                profile: profileOf(fx),
+                memories: memoriesOf(fx),
+                history: historyWithLearner(fx).slice(-PANELS_HISTORY_LIMIT),
+                context: { ...replyContext(fx), personaReply: fx.samReply },
               },
               { route },
             ),
           ),
         );
       }
-      if (routes.turn) {
-        const route = routes.turn;
+      if (routes.persona) {
+        const route = routes.persona;
+        const seed = personaSeedOf(fx, rep);
         jobs.push(() =>
-          measure("turn", `${fx.id}:start`, rep, () =>
-            generateTeacherTurn(
-              {
-                ...base,
-                history: [],
-                context: {
-                  intent: "start",
-                  currentLevel: fx.level,
-                  recentErrorScore: 0,
-                  topic: fx.topic,
-                  topicIsCustom: false,
-                  daypart: fx.daypart,
-                  weekday: fx.weekday,
-                },
-              },
+          measure("persona", fx.id, rep, async (): Promise<PersonaOutput> => ({
+            seed,
+            details: await generatePersonaDetails(
+              { seed, level: fx.level, daypart: fx.daypart, weekday: fx.weekday },
               { route },
             ),
-          ),
+          })),
         );
-        if (fx.level === "A1" || fx.level === "A2") {
-          jobs.push(() =>
-            measure("turn", `${fx.id}:hint`, rep, () =>
-              generateTeacherTurn(
-                {
-                  ...base,
-                  history: [
-                    ...fx.history,
-                    { role: "user", content: "I'm not sure how to answer this. Please help me (hint level 3)." },
-                  ],
-                  context: {
-                    intent: "hint",
-                    currentLevel: fx.level,
-                    recentErrorScore: fx.recentErrorScore,
-                    hintLevel: 3,
-                    topic: fx.topic,
-                    topicIsCustom: false,
-                    daypart: fx.daypart,
-                    weekday: fx.weekday,
-                    errorTally: fx.errorTally,
-                  },
-                },
-                { route },
-              ),
-            ),
-          );
-        }
       }
     }
     if (routes.translate) {
@@ -353,7 +346,7 @@ function proseLanguage(text: string): "pt" | "en" | "?" {
 const TELLS = [
   "that's fascinating", "what a great question", "i'd love to hear more", "sounds like an amazing",
   "thank you for sharing", "thanks for sharing", "i'm here to help", "feel free to", "let me know if",
-  "i hope this helps", "great job", "well done", "you're doing great",
+  "i hope this helps", "great job", "well done", "you're doing great", "your english is",
 ];
 const TEACHING = /\b(we (usually|normally) say|you (should|could) say|the correct (way|form)|small tip|instead of saying|in english we say|grammar)\b/i;
 const MARKDOWN = /(\*\*|__|^#{1,6}\s|^\s*[-*•]\s|^\s*\d+\.\s)/m;
@@ -361,7 +354,7 @@ const MARKDOWN = /(\*\*|__|^#{1,6}\s|^\s*[-*•]\s|^\s*\d+\.\s)/m;
 const GLUED_QUESTION =
   /,\s*(and|or)\s+(what|how|why|where|who|when|which|do|does|did|is|are|was|were|would|could)\b[^.!?]*\?/i;
 /** Lines lifted from the prompt's own examples instead of written fresh. */
-const PROMPT_ECHOES = ["eating cereal like a sad child", "somehow november", "keep your expectations low"];
+const PROMPT_ECHOES = ["and then it's winter", "short answer", "i'm really bad"];
 
 function lineChecks(text: string) {
   const lower = text.toLowerCase();
@@ -384,42 +377,54 @@ function chatChecks(text: string, fx: Fixture) {
       TEACHING.test(text) ||
       fx.expected.some((e) => e.anyOf.some((frag) => frag.split(" ").length >= 3 && lower.includes(frag.toLowerCase()))),
     english: proseLanguage(text) !== "pt",
+    // On a first reply the persona has to say who they are.
+    introduced: fx.history.some((m) => m.role === "assistant")
+      ? null
+      : mentionsName(text, BENCH_PERSONA.name),
   };
 }
 
 function panelsChecks(p: Panels, fx: Fixture) {
-  const corrections = p.feedback?.corrections ?? [];
-  const caught = fx.expected.filter((e) => corrections.some((c) => e.anyOf.some((f) => correctionMatches(c.original, f))));
-  const literal = corrections.filter((c) => norm(fx.learnerMessage).includes(norm(c.original)));
-  const extras = corrections.filter((c) => !fx.expected.some((e) => e.anyOf.some((f) => correctionMatches(c.original, f))));
+  const mistakes = p.feedback?.mistakes ?? [];
+  const caught = fx.expected.filter((e) => mistakes.some((m) => e.anyOf.some((f) => correctionMatches(m.original, f))));
+  const literal = mistakes.filter((m) => norm(fx.learnerMessage).includes(norm(m.original)));
+  const extras = mistakes.filter((m) => !fx.expected.some((e) => e.anyOf.some((f) => correctionMatches(m.original, f))));
   const native = fx.level === "A1" || fx.level === "A2";
-  const prose = [...corrections.map((c) => c.explanation), p.feedback?.grammarTip ?? ""].join(" ");
+  const prose = mistakes.map((m) => m.explanation).join(" ");
   const lang = prose.trim() ? proseLanguage(prose) : "?";
+  const s = p.suggestions;
   return {
-    corrections: corrections.length,
+    feedback: p.feedback !== null,
+    mistakes: mistakes.length,
     recall: fx.expected.length ? caught.length / fx.expected.length : null,
     missed: fx.expected.filter((e) => !caught.includes(e)).map((e) => e.label),
-    literal: corrections.length ? literal.length / corrections.length : null,
-    extras: extras.map((c) => c.original),
-    falsePositives: fx.expected.length === 0 ? corrections.length : 0,
-    languageOk: corrections.length === 0 ? null : lang === (native ? "pt" : "en"),
-    structuresOk:
-      fx.level === "C2" ||
-      (!!p.miniStructure && !!p.nextLevelStructure && norm(p.miniStructure) !== norm(p.nextLevelStructure)),
-    modelAnswerOk: fx.level === "A1" ? !!p.modelAnswer : !p.modelAnswer,
-    toolkitChips: p.toolkit.usefulVerbs.length + p.toolkit.usefulExpressions.length + p.toolkit.usefulConnectors.length,
-    assessmentOk: fx.assessmentDue ? !!p.assessment : null,
+    literal: mistakes.length ? literal.length / mistakes.length : null,
+    // Not necessarily wrong — every mistake is corrected now, labelled or not —
+    // but listed in the report so they can be read.
+    extras: extras.map((m) => m.original),
+    falsePositives: fx.expected.length === 0 ? mistakes.length : 0,
+    languageOk: mistakes.length === 0 ? null : lang === (native ? "pt" : "en"),
+    // A corrected version exactly when there is something to correct.
+    correctedOk: mistakes.length > 0 ? !!p.feedback?.corrected?.trim() : !p.feedback?.corrected,
+    suggestionsOk:
+      !!s && !!s.answer.trim() && !!s.another.trim() && s.question.trim().endsWith("?"),
     memoryUpdates: p.memoryUpdates.length,
   };
 }
 
-function turnChecks(t: TeacherTurn, kind: string) {
+/** Words in a scene that give away who the person is. */
+const SCENE_GENDERED = /\b(he|she|him|her|his|hers|man|woman|guy|girl|boy|lady|gentleman)\b/i;
+
+function personaChecks({ seed, details }: PersonaOutput) {
+  const name = details.name.trim();
   return {
-    ...lineChecks(t.conversation),
-    conversation: t.conversation.trim().length > 0,
-    feedbackNull: t.feedback === null,
-    hintOk: kind === "hint" ? !!t.stuckHelp?.sampleAnswers : null,
-    structures: !!t.miniStructure && !!t.nextLevelStructure,
+    singleName: /^[\p{L}'-]+$/u.test(name),
+    initialFollowed: name.toUpperCase().startsWith(seed.nameInitial),
+    avoided: !seed.avoidNames.some((n) => n.toLowerCase() === name.toLowerCase()),
+    sceneNamesThem: mentionsName(details.scene, name),
+    sceneGendered: SCENE_GENDERED.test(details.scene),
+    sceneWords: details.scene.trim().split(/\s+/).length,
+    empty: Object.values(details).some((v) => !String(v).trim()),
   };
 }
 
@@ -488,9 +493,15 @@ function transcript(fx: Fixture): string {
 }
 
 function chatPrompt(fx: Fixture, a: string, b: string): string {
+  const first = !fx.history.some((m) => m.role === "assistant");
   return [
-    `You are judging two replies from "Sam", the AI conversation partner of an English-learning app. ${fx.name} is a Brazilian adult learning English at CEFR ${fx.level}.`,
-    "Sam must read like a real friend texting: react to what they actually said before anything else, bring something of his own life or opinion, end with at most ONE genuine open question (or none), stay specific to this conversation, plain text, vocabulary just above the learner's level. He must NEVER teach or correct in the chat, and never use assistant clichés ('That's fascinating', 'Great job', 'Thanks for sharing').",
+    `You are judging two replies from "Sam", a fictional person an English learner has just met in a coffee shop, in an app for practising conversation. ${fx.name} is a Brazilian adult learning English at CEFR ${fx.level}.`,
+    `Sam must read like a real person talking: react to what they actually said before anything else, bring something of his own life or opinion, end with at most ONE genuine question (or none), stay specific to this conversation, plain text. He must use ONLY vocabulary and grammar at or below ${fx.level} — no idioms, phrasal verbs or structures above it; this is a strict requirement, so a reply above the level loses even if it sounds more natural. He must NEVER teach or correct in the chat, and never use assistant clichés ('That's fascinating', 'Great job', 'Thanks for sharing').`,
+    ...(first
+      ? [
+          "This is Sam's FIRST reply: he must also introduce himself briefly — his first name and one small thing about him — like someone who just met them.",
+        ]
+      : []),
     "",
     "CONVERSATION SO FAR:",
     transcript(fx),
@@ -506,11 +517,7 @@ function chatPrompt(fx: Fixture, a: string, b: string): string {
 function panelsView(p: Panels) {
   return {
     feedback: p.feedback,
-    toolkit: p.toolkit,
-    miniStructure: p.miniStructure,
-    nextLevelStructure: p.nextLevelStructure,
-    modelAnswer: p.modelAnswer,
-    assessment: p.assessment,
+    suggestions: p.suggestions,
     memoryUpdates: p.memoryUpdates,
   };
 }
@@ -523,14 +530,13 @@ function panelsPrompt(fx: Fixture, a: Panels, b: Panels): string {
     "CONVERSATION SO FAR:",
     transcript(fx),
     "",
-    `SAM'S REPLY (already sent; the toolkit and the two answer structures must help the learner answer THIS):\n${fx.samReply}`,
+    `SAM'S REPLY (already sent; the three suggestions must be ways to answer THIS):\n${fx.samReply}`,
     "",
     "Judge, in order of importance:",
-    "1. Corrections of the newest message: real errors only (inventing a mistake in correct English is the worst failure), the most important errors not missed, corrected forms actually correct.",
-    `2. Explanations: accurate and easy to follow, written in ${native ? "Brazilian Portuguese (English examples stay in English)" : "plain English"}.`,
-    "3. The natural version sounds like a native speaker and keeps the learner's meaning.",
-    "4. Toolkit and the two answer structures genuinely help answer Sam's reply, at the learner's level and one level above.",
-    "5. When present: the assessment is fair to the whole conversation.",
+    "1. Corrections of the newest message: EVERY real error caught — grammar, word choice, unnatural expressions, spelling — and nothing invented (calling correct English a mistake is the worst failure). Corrected forms actually correct.",
+    `2. The corrected version: the whole message, natural everyday English that keeps the learner's meaning, using only vocabulary and grammar at or below ${fx.level}.`,
+    `3. Explanations: accurate, simple, using only grammar ideas a ${fx.level} learner knows, written in ${native ? "Brazilian Portuguese (English examples stay in English)" : "plain English"}.`,
+    `4. Suggestions: Option A answers Sam's reply, Option B answers it differently with an opinion or an experience, Option C asks him something back. Short, natural, specific to this conversation, and at or below ${fx.level}.`,
     "",
     `OUTPUT A:\n${JSON.stringify(panelsView(a), null, 1)}`,
     "",
@@ -654,6 +660,7 @@ function report(labels: string[]) {
           `tells ${checks.filter((c) => c.tells.length).length}`,
           `markdown ${checks.filter((c) => c.markdown).length}`,
           `teaching ${checks.filter((c) => c.teaching).length}`,
+          `introduces on first reply ${rate(checks.map((c) => c.introduced))}`,
           `cost/call ${usd(avg(chat.map((x) => x.calls.reduce((s, c) => s + (c.cost ?? 0), 0))))}`,
           `list ${usd(avg(chat.map((x) => listCost(r, x.calls))))}`,
           `in ${avg(chat.flatMap((x) => x.calls.map((c) => c.inputTokens ?? 0))).toFixed(0)}tok`,
@@ -678,10 +685,10 @@ function report(labels: string[]) {
           `recall ${avg(checks.map((c) => c.recall).filter((x): x is number => x !== null)).toFixed(2)}`,
           `literal ${avg(checks.map((c) => c.literal).filter((x): x is number => x !== null)).toFixed(2)}`,
           `clean-msg FPs ${checks.filter((c) => c.id === "b1-clean").map((c) => c.falsePositives).join(",") || "-"}`,
+          `feedback ${rate(checks.map((c) => c.feedback))}`,
           `lang ${rate(checks.map((c) => c.languageOk))}`,
-          `structures ${rate(checks.map((c) => c.structuresOk))}`,
-          `modelAnswer ${rate(checks.map((c) => c.modelAnswerOk))}`,
-          `assessment ${rate(checks.map((c) => c.assessmentOk))}`,
+          `corrected ${rate(checks.map((c) => c.correctedOk))}`,
+          `suggestions ${rate(checks.map((c) => c.suggestionsOk))}`,
           `cost/call ${usd(avg(panels.map((x) => x.calls.reduce((s, c) => s + (c.cost ?? 0), 0))))}`,
           `list ${usd(avg(panels.map((x) => listCost(r, x.calls))))}`,
           `in ${avg(panels.flatMap((x) => x.calls.map((c) => c.inputTokens ?? 0))).toFixed(0)}tok`,
@@ -696,26 +703,32 @@ function report(labels: string[]) {
       }
     }
 
-    const turn = r.results.filter((x) => x.task === "turn");
-    if (turn.length) {
-      const outcomes = turn.map(jsonOutcome);
-      const ok = turn.filter((x) => x.output !== undefined);
-      const checks = ok.map((x) => turnChecks(x.output as TeacherTurn, x.item.split(":")[1]));
+    const persona = r.results.filter((x) => x.task === "persona");
+    if (persona.length) {
+      const outcomes = persona.map(jsonOutcome);
+      const ok = persona.filter((x) => x.output !== undefined);
+      const outputs = ok.map((x) => x.output as PersonaOutput);
+      const checks = outputs.map(personaChecks);
       console.log(
         [
-          "TURN",
-          `p50 ${s1(pct(turn.map((x) => x.ms), 50))}`,
-          `p90 ${s1(pct(turn.map((x) => x.ms), 90))}`,
+          "PERSONA",
+          `p50 ${s1(pct(persona.map((x) => x.ms), 50))}`,
+          `p90 ${s1(pct(persona.map((x) => x.ms), 90))}`,
           `json ok/repaired/retried/failed ${["ok", "repaired", "retried", "failed"].map((o) => outcomes.filter((x) => x === o).length).join("/")}`,
-          `chat line ${rate(checks.map((c) => c.conversation))}`,
-          `>1 question ${checks.filter((c) => c.questions > 1).length}`,
-          `glued question ${checks.filter((c) => c.glued).length}`,
-          `prompt echo ${checks.filter((c) => c.echo).length}`,
-          `hint answers ${rate(checks.map((c) => c.hintOk))}`,
-          `cost/call ${usd(avg(turn.map((x) => x.calls.reduce((s, c) => s + (c.cost ?? 0), 0))))}`,
-          `list ${usd(avg(turn.map((x) => listCost(r, x.calls))))}`,
+          `single first name ${rate(checks.map((c) => c.singleName))}`,
+          `initial followed ${rate(checks.map((c) => c.initialFollowed))}`,
+          `avoid list kept ${rate(checks.map((c) => c.avoided))}`,
+          `scene names them ${checks.filter((c) => c.sceneNamesThem).length}`,
+          `scene gendered ${checks.filter((c) => c.sceneGendered).length}`,
+          `scene words avg ${avg(checks.map((c) => c.sceneWords)).toFixed(0)}`,
+          `empty fields ${checks.filter((c) => c.empty).length}`,
+          `cost/call ${usd(avg(persona.map((x) => x.calls.reduce((s, c) => s + (c.cost ?? 0), 0))))}`,
+          `list ${usd(avg(persona.map((x) => listCost(r, x.calls))))}`,
         ].join(" | "),
       );
+      for (const { details } of outputs) {
+        console.log(`   ${details.name}: ${details.scene}`);
+      }
     }
 
     const tr = r.results.filter((x) => x.task === "translate");

@@ -131,7 +131,7 @@ export function LanguageSelectField({
   name = "nativeLanguage",
   label = "Sua língua nativa",
   defaultValue = DEFAULT_LANGUAGE,
-  hint = "Usamos para traduzir a resposta do tutor, o feedback e a dica de gramática quando você pedir.",
+  hint = "Usamos para explicar suas correções e para traduzir as conversas quando você pedir.",
 }: {
   name?: string;
   label?: string;

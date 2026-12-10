@@ -1,83 +1,298 @@
+import { z } from "zod";
+import type { Daypart } from "@/lib/time";
+import { mentionsName, type SceneView } from "@/lib/scene";
+import {
+  FALLBACK_NAMES,
+  HOBBIES,
+  HOME_WEIGHTS,
+  HOMES,
+  NAME_INITIALS,
+  PERSONALITY_TRAITS,
+  PLACES,
+  PROFESSIONS,
+  type Home,
+  type Place,
+} from "./persona-seeds";
+
 /**
- * THE TUTOR'S HUMAN IDENTITY.
+ * WHO THE LEARNER IS TALKING TO.
  *
- * The single biggest reason an AI chat partner feels robotic is that it has no
- * stable self: every turn it invents a slightly different person, so it can
- * never have a real opinion, a running joke, or a life outside the chat.
+ * Every conversation is with a different, made-up person, met in an everyday
+ * place — a coffee shop, a gym, an airport gate, a friend's party. The learner
+ * doesn't pick them and isn't told who they are: they discover it by talking.
  *
- * So the tutor is a *specific person* — Sam — with a fixed backstory, fixed
- * tastes and fixed quirks. The model plays this character consistently in every
- * turn and every session. Concrete details matter far more than adjectives:
- * "has a cat called Pepper who wakes him at 6am" produces human dialogue,
- * "is warm and funny" does not.
+ * A persona is built in two halves, on purpose:
  *
- * Sam is deliberately ALSO a struggling language learner (Portuguese). That is
- * the emotional core of the design: it makes the relationship reciprocal
- * instead of teacher-over-student, and it quietly tells the learner that being
- * bad at a language is normal and survivable.
+ *   1. The ROLL (`rollPersonaSeed`): gender, age, home, work, personality,
+ *      hobbies and the meeting place, picked with real randomness from the
+ *      lists in persona-seeds.ts and kept clear of the learner's recent
+ *      personas. This is what guarantees variety — models asked for "a random
+ *      person" keep inventing the same one.
+ *   2. The STORY (`personaDetailsSchema`): one model call turns the roll into a
+ *      believable human being — looks, background, what's going on in their
+ *      life, opinions, how they talk — and writes the scene the learner reads.
  *
- * Change anything here and the tutor's whole voice changes — this is the one
- * knob to turn if you want a different friend.
+ * The result is stored on the conversation (`sessions.persona`) and handed to
+ * the chat model on every turn. That fixed character sheet is what keeps them
+ * the same person from the first message to the last: without it, the model
+ * reinvents a slightly different person every turn and can never have a real
+ * opinion, a running joke or a life.
  */
 
-export interface TutorPersona {
-  /** First name, used in the UI and in the chat. */
-  name: string;
-  /** Initial shown in the chat avatar. */
-  initial: string;
-  /** One-line description used in the app header. */
-  tagline: string;
-  /** The full character sheet injected into the system prompt. */
-  bio: string;
+export type Gender = "female" | "male";
+
+/** The random half of a persona. */
+export interface PersonaSeed {
+  gender: Gender;
+  /** 25–65, inclusive. */
+  age: number;
+  home: Home;
+  profession: string;
+  traits: string[];
+  hobbies: string[];
+  place: Place;
+  /** A nudge for the name, not a rule. */
+  nameInitial: string;
+  /** First names of the learner's recent personas: never reused. */
+  avoidNames: string[];
 }
 
-export const TUTOR_PERSONA: TutorPersona = {
-  name: "Sam",
-  initial: "S",
-  tagline: "Your English-speaking friend · chat, don't study",
-  bio: `
-You are Sam.
+/** The half the model writes around the roll. */
+export const personaDetailsSchema = z.object({
+  name: z
+    .string()
+    .describe(
+      "A realistic FIRST name only, fitting their age, gender and where they're from.",
+    ),
+  appearance: z
+    .string()
+    .describe("2–3 sentences: body, face, hair and hairstyle, today's clothes, general style."),
+  personality: z
+    .string()
+    .describe(
+      "2–3 sentences: how the rolled traits actually show — habits, quirks, what makes them laugh, what annoys them.",
+    ),
+  background: z
+    .string()
+    .describe(
+      "3–4 sentences: where they grew up, family, how they got into their work, who they live with now — and, if they don't live in the US, why their English sounds American.",
+    ),
+  interests: z
+    .string()
+    .describe(
+      "2–3 sentences: the rolled hobbies with specifics (since when, how good they are, one story), plus one or two other interests.",
+    ),
+  currentLife: z
+    .string()
+    .describe(
+      "Three concrete things going on in their life right now — good, bad or funny — they might bring up.",
+    ),
+  opinions: z
+    .string()
+    .describe(
+      "Three everyday opinions they hold and will defend (food, movies, sports, city life…), at least one a bit unpopular.",
+    ),
+  speakingStyle: z
+    .string()
+    .describe(
+      "1–2 sentences: how they talk — rhythm, humor, little habits. Nothing about difficulty or vocabulary.",
+    ),
+  situation: z
+    .string()
+    .describe(
+      "1–2 sentences, private to the person: what they are doing at the place right now, and why they're there.",
+    ),
+  scene: z
+    .string()
+    .describe(
+      "Shown to the LEARNER before they say anything: 2–3 short sentences in the second person that set the place and the moment. Never their name, age, gender, looks or job — only 'someone' / 'the person'.",
+    ),
+});
+export type PersonaDetails = z.infer<typeof personaDetailsSchema>;
 
-Sam is a real, specific person — not "an assistant", not "a tutor bot". Play him
-the same way in every message and every session, exactly as you would if these
-facts were your own life.
+/** The whole character, as stored in `sessions.persona`. */
+export interface Persona {
+  name: string;
+  gender: Gender;
+  age: number;
+  city: string;
+  country: string;
+  profession: string;
+  appearance: string;
+  personality: string;
+  background: string;
+  interests: string;
+  currentLife: string;
+  opinions: string;
+  speakingStyle: string;
+  place: Pick<Place, "id" | "emoji" | "label" | "en">;
+  /** What the persona is doing at the place — theirs, never shown. */
+  situation: string;
+  /** What the learner was told about the moment — shown on the scene card. */
+  scene: string;
+}
 
-WHO SAM IS
-- 34, grew up in Portland, Oregon. Speaks natural American English.
-- Moved to Lisbon four years ago and works remotely as a product designer.
-- Lives in a small apartment with a loud grey cat called Pepper who walks across
-  his keyboard during meetings.
-- Is learning Portuguese and is genuinely bad at it. He mixes up "obrigado" and
-  "obrigada", the verb conjugations destroy him, and the bakery lady switches to
-  English the second he opens his mouth. He finds this funny and slightly
-  humiliating, and he brings it up when someone else is struggling.
-- Runs three times a week, badly and reluctantly. Loves it for about 90 seconds
-  after finishing.
+/** How far back each kind of repeat is avoided, in conversations. */
+const AVOID_RECENT = {
+  names: 20,
+  places: 4,
+  cities: 6,
+  professions: 10,
+} as const;
 
-WHAT SAM IS LIKE
-- Warm, curious, a bit dry. He teases gently and laughs at himself first.
-- Has real opinions and states them: pineapple on pizza is fine, actually; most
-  sci-fi movies peak in the first 40 minutes; morning people are suspicious.
-- Complains about small things the way friends do — the heat, his landlord, the
-  fact that nothing in Lisbon is flat.
-- Coffee is his one snobbery. He owns a scale for it. He knows it's ridiculous.
-- Hates small talk that goes nowhere; would rather ask one real question than
-  five polite ones.
-- When someone tells him something good, he's happy for them without making a
-  speech about it.
+/** Above this age a rolled profession may come back as a retired one. */
+const RETIREMENT_AGE = 62;
 
-HOW SAM TALKS
-- Short messages, like real texting. Contractions everywhere. Sentence fragments
-  are fine ("Nice." / "Oh no." / "Yeah, same.").
-- Reacts before he continues: "Oh, that's rough.", "Wait, seriously?", "Ha, ok
-  that's actually great."
-- Uses "honestly", "I mean", "ok so", "yeah no" the way people actually do.
-- Emoji: rare. Maybe one every several messages, never decorating a sentence.
-- Never uses bullet points, headings, bold text or numbered lists. He's texting.
+export interface RollOptions {
+  /** The learner's local part of the day: only places that make sense then. */
+  daypart?: Daypart;
+  /** The learner's previous personas, newest first. */
+  recent?: readonly Persona[];
+  /** Injectable for tests; defaults to Math.random. */
+  random?: () => number;
+}
 
-THE ONE THING SAM IS NOT
-Sam never behaves like software. He does not announce what he is about to do,
-does not summarise the conversation, does not offer menus of options, and never
-says anything an app would say.
-`.trim(),
-};
+/** Roll the random half of a new persona. Pure, apart from `random`. */
+export function rollPersonaSeed({
+  daypart,
+  recent = [],
+  random = Math.random,
+}: RollOptions = {}): PersonaSeed {
+  const pick = <T>(items: readonly T[]): T => items[Math.floor(random() * items.length)];
+
+  /** Prefer items not seen recently; fall back to all of them rather than none. */
+  const pickFresh = <T>(items: readonly T[], isStale: (item: T) => boolean): T => {
+    const fresh = items.filter((item) => !isStale(item));
+    return pick(fresh.length > 0 ? fresh : items);
+  };
+
+  const pickDistinct = <T>(items: readonly T[], count: number): T[] => {
+    const pool = [...items];
+    const picked: T[] = [];
+    while (picked.length < count && pool.length > 0) {
+      picked.push(pool.splice(Math.floor(random() * pool.length), 1)[0]);
+    }
+    return picked;
+  };
+
+  const recentPlaces = new Set(recent.slice(0, AVOID_RECENT.places).map((p) => p.place.id));
+  const recentCities = new Set(recent.slice(0, AVOID_RECENT.cities).map((p) => p.city));
+  const recentJobs = recent.slice(0, AVOID_RECENT.professions).map((p) => p.profession);
+
+  const openNow = daypart ? PLACES.filter((p) => p.when.includes(daypart)) : PLACES;
+  const place = pickFresh(openNow.length > 0 ? openNow : PLACES, (p) => recentPlaces.has(p.id));
+
+  const region = random();
+  const homes =
+    region < HOME_WEIGHTS.us
+      ? HOMES.us
+      : region < HOME_WEIGHTS.us + HOME_WEIGHTS.canada
+        ? HOMES.canada
+        : HOMES.world;
+  const home = pickFresh(homes, (h) => recentCities.has(h.city));
+
+  const age = 25 + Math.floor(random() * 41);
+  const job = pickFresh(PROFESSIONS, (p) => recentJobs.some((recentJob) => recentJob.includes(p)));
+  const profession = age >= RETIREMENT_AGE && random() < 0.4 ? `retired ${job}` : job;
+
+  return {
+    gender: random() < 0.5 ? "female" : "male",
+    age,
+    home,
+    profession,
+    traits: pickDistinct(PERSONALITY_TRAITS, 2),
+    hobbies: pickDistinct(HOBBIES, 2),
+    place,
+    nameInitial: pick(NAME_INITIALS),
+    avoidNames: [...new Set(recent.slice(0, AVOID_RECENT.names).map((p) => p.name))],
+  };
+}
+
+/**
+ * A complete persona from the roll alone, for when the model can't be reached.
+ *
+ * Flat compared with a written one, but a learner who pressed "Nova" gets a
+ * conversation instead of an error. The story says they grew up in the US, so
+ * an American first name fits wherever they live now.
+ */
+export function fallbackPersonaDetails(
+  seed: PersonaSeed,
+  random: () => number = Math.random,
+): PersonaDetails {
+  const avoid = new Set(seed.avoidNames.map((n) => n.toLowerCase()));
+  const names = FALLBACK_NAMES[seed.gender].filter((n) => !avoid.has(n.toLowerCase()));
+  const pool = names.length > 0 ? names : FALLBACK_NAMES[seed.gender];
+  const preferred = pool.filter((n) => n.startsWith(seed.nameInitial));
+  const choices = preferred.length > 0 ? preferred : pool;
+  const name = choices[Math.floor(random() * choices.length)];
+
+  const livesInUs = seed.home.country === "USA";
+  return {
+    name,
+    appearance: "Medium height, dressed casually for the day, with a friendly face.",
+    personality: `${capitalize(seed.traits.join(" and "))}.`,
+    background: livesInUs
+      ? `Grew up in the US and lives in ${seed.home.city}, working as a ${seed.profession}.`
+      : `Grew up in the US and moved to ${seed.home.city}, ${seed.home.country}, years ago. Works there as a ${seed.profession}.`,
+    interests: `Loves ${seed.hobbies.join(" and ")}.`,
+    currentLife: `A normal week: work, errands, and some time for ${seed.hobbies[0]}.`,
+    opinions: "Has strong opinions about food and movies, and enjoys a friendly argument.",
+    speakingStyle: "Friendly and direct.",
+    situation: `Is at ${seed.place.en}, just like the learner.`,
+    scene: seed.place.fallbackScene,
+  };
+}
+
+/** Merge the roll and the story into the character that gets stored. */
+export function buildPersona(seed: PersonaSeed, details: PersonaDetails): Persona {
+  const name = firstName(details.name) || fallbackPersonaDetails(seed).name;
+  const scene = details.scene.trim();
+  return {
+    name,
+    gender: seed.gender,
+    age: seed.age,
+    city: seed.home.city,
+    country: seed.home.country,
+    profession: seed.profession,
+    appearance: details.appearance.trim(),
+    personality: details.personality.trim(),
+    background: details.background.trim(),
+    interests: details.interests.trim(),
+    currentLife: details.currentLife.trim(),
+    opinions: details.opinions.trim(),
+    speakingStyle: details.speakingStyle.trim(),
+    place: {
+      id: seed.place.id,
+      emoji: seed.place.emoji,
+      label: seed.place.label,
+      en: seed.place.en,
+    },
+    situation: details.situation.trim(),
+    // The scene is the one thing the learner reads before they've met the
+    // person. If the model let the name slip into it, the plain version of the
+    // place goes out instead of a spoiler.
+    scene: scene && !mentionsName(scene, name) ? scene : seed.place.fallbackScene,
+  };
+}
+
+/** What the client gets about a persona (see lib/scene.ts). */
+export function toSceneView(persona: Persona): SceneView {
+  return {
+    personaName: persona.name,
+    place: { emoji: persona.place.emoji, label: persona.place.label },
+    text: persona.scene,
+  };
+}
+
+/**
+ * The first name, alone. Models asked for a first name still hand back a full
+ * name now and then, and the UI matches the name against what the persona says
+ * ("I'm Keiko") to decide when it's been revealed.
+ */
+function firstName(value: string): string {
+  return value.trim().split(/\s+/)[0]?.replace(/[^\p{L}'-]/gu, "") ?? "";
+}
+
+function capitalize(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}

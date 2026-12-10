@@ -38,7 +38,8 @@ export function LevelSettingsForm({ initialLevel }: { initialLevel: CEFRLevel })
         <span className="font-semibold text-slate-700 dark:text-slate-200">
           {savedLevel} · {meta.label}
         </span>
-        . Novas conversas começam a partir dele.
+        . As pessoas com quem você conversa falam só com vocabulário e gramática
+        desse nível ou abaixo — e as correções e sugestões também.
       </p>
 
       <div className="mt-4 space-y-4">
@@ -61,7 +62,8 @@ export function LevelSettingsForm({ initialLevel }: { initialLevel: CEFRLevel })
             ))}
           </select>
           <span className="mt-1.5 block text-xs text-slate-400 dark:text-slate-500">
-            A dificuldade ainda se adapta sozinha durante a conversa.
+            Nada muda o nível sozinho. Vale a partir da sua próxima mensagem,
+            inclusive na conversa atual.
           </span>
         </label>
 
