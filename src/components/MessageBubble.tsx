@@ -64,15 +64,12 @@ function SpeakButton({ messageId, text }: { messageId: string; text: string }) {
  */
 export function MessageBubble({
   message,
-  isLatestReply,
   avatar,
   personaName,
   nativeLanguage,
   spoken = false,
 }: {
   message: ClientMessage;
-  /** The newest reply: the only one whose suggestions start open. */
-  isLatestReply: boolean;
   /** The persona's initial once they've said their name, "?" before. */
   avatar: string;
   /** Null until they've said it. */
@@ -152,7 +149,7 @@ export function MessageBubble({
           )}
 
           {payload?.suggestions && (
-            <SuggestionsCard suggestions={payload.suggestions} defaultOpen={isLatestReply} />
+            <SuggestionsCard suggestions={payload.suggestions} />
           )}
         </div>
       </div>

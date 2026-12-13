@@ -67,13 +67,13 @@ export function TranslatableText({
     neutral:
       "border-slate-200 bg-slate-50 text-slate-700 dark:border-slate-700 dark:bg-slate-800/60 dark:text-slate-200",
     amber:
-      "border-amber-200 bg-amber-50 text-amber-900 dark:border-amber-800/60 dark:bg-amber-950/40 dark:text-amber-100",
+      "border-amber-200 bg-amber-50 text-amber-900 dark:border-amber-400/30 dark:bg-slate-800/70 dark:text-amber-100",
     emerald:
-      "border-emerald-200 bg-emerald-50 text-emerald-900 dark:border-emerald-800/60 dark:bg-emerald-950/40 dark:text-emerald-100",
+      "border-emerald-200 bg-emerald-50 text-emerald-900 dark:border-emerald-400/30 dark:bg-slate-800/70 dark:text-emerald-100",
     sky:
-      "border-sky-200 bg-sky-50 text-sky-900 dark:border-sky-800/60 dark:bg-sky-950/40 dark:text-sky-100",
+      "border-sky-200 bg-sky-50 text-sky-900 dark:border-sky-400/30 dark:bg-slate-800/70 dark:text-sky-100",
     violet:
-      "border-violet-200 bg-violet-50 text-violet-900 dark:border-violet-800/60 dark:bg-violet-950/40 dark:text-violet-100",
+      "border-violet-200 bg-violet-50 text-violet-900 dark:border-violet-400/30 dark:bg-slate-800/70 dark:text-violet-100",
   };
 
   return (

@@ -6,24 +6,43 @@
 @theme {
   --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
     "Helvetica Neue", Arial, "Noto Sans", sans-serif;
+  /* Indigo's lightness steps in the hue of midnight blue (#191970, the 950). */
   --color-brand-50: #eef2ff;
   --color-brand-100: #e0e7ff;
   --color-brand-200: #c7d2fe;
   --color-brand-300: #a5b4fc;
-  --color-brand-400: #818cf8;
-  --color-brand-500: #6366f1;
-  --color-brand-600: #4f46e5;
-  --color-brand-700: #4338ca;
-  --color-brand-800: #3730a3;
-  --color-brand-900: #312e81;
+  --color-brand-400: #7b8ff4;
+  --color-brand-500: #5a6cea;
+  --color-brand-600: #454fdd;
+  --color-brand-700: #3a41c2;
+  --color-brand-800: #2f369e;
+  --color-brand-900: #29327f;
+  --color-brand-950: #191970;
 }
 
 :root {
   color-scheme: light;
 }
 
+/*
+ * The dark theme is midnight blue. Components draw their surfaces, borders and
+ * text with `slate`; here that scale is redrawn in midnight tones at the same
+ * lightness steps, so every `dark:*-slate-*` class follows. slate-800 — the
+ * message bubbles, the text box — is midnight blue itself.
+ */
 .dark {
   color-scheme: dark;
+  --color-slate-50: #f5f5fa;
+  --color-slate-100: #ececf3;
+  --color-slate-200: #dcdcea;
+  --color-slate-300: #c8c8e0;
+  --color-slate-400: #9a9acb;
+  --color-slate-500: #7a7ab4;
+  --color-slate-600: #4b4b9a;
+  --color-slate-700: #30308a;
+  --color-slate-800: #191970;
+  --color-slate-900: #0f0f43;
+  --color-slate-950: #050516;
 }
 
 html,
@@ -43,9 +62,9 @@ body {
 
 .dark body {
   background:
-    radial-gradient(1200px 600px at 100% -10%, #1e1b4b 0%, transparent 55%),
-    radial-gradient(1000px 500px at -10% 110%, #052e2b 0%, transparent 50%),
-    #020617;
+    radial-gradient(1200px 600px at 100% -10%, #191970 0%, transparent 55%),
+    radial-gradient(1000px 500px at -10% 110%, rgb(31 63 137 / 0.35) 0%, transparent 50%),
+    #070721;
 }
 
 /* Thin, modern scrollbar for the chat area. */
@@ -63,10 +82,10 @@ body {
   background-clip: content-box;
 }
 .dark .scroll-slim {
-  scrollbar-color: #334155 transparent;
+  scrollbar-color: #30308a transparent;
 }
 .dark .scroll-slim::-webkit-scrollbar-thumb {
-  background-color: #334155;
+  background-color: #30308a;
 }
 
 /* Message entrance. */

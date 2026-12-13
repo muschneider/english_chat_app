@@ -243,7 +243,7 @@ function ChatPreview() {
               <p className="text-[10px] text-slate-400">Cafeteria</p>
             </div>
           </div>
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-orange-50 px-2.5 py-0.5 text-[11px] font-semibold text-orange-700 ring-1 ring-orange-200 dark:bg-orange-950/50 dark:text-orange-300 dark:ring-orange-900/60">
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-orange-50 px-2.5 py-0.5 text-[11px] font-semibold text-orange-700 ring-1 ring-orange-200 dark:bg-orange-400/10 dark:text-orange-300 dark:ring-orange-400/30">
             <span className="h-1.5 w-1.5 rounded-full bg-orange-500" /> A2
           </span>
         </div>
@@ -264,7 +264,7 @@ function ChatPreview() {
           </div>
 
           {/* Correction card */}
-          <div className="max-w-[90%] rounded-xl border border-amber-200 bg-amber-50/60 p-3 dark:border-amber-900/50 dark:bg-amber-950/30">
+          <div className="max-w-[90%] rounded-xl border border-amber-200 bg-amber-50/60 p-3 dark:border-amber-400/30 dark:bg-slate-800/70">
             <p className="mb-1.5 text-[10px] font-bold uppercase tracking-wide text-amber-700 dark:text-amber-300">
               ✎ Correction
             </p>
@@ -272,11 +272,11 @@ function ChatPreview() {
               Hi! Your dog is so cute. How old is he?
             </p>
             <p className="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-              <span className="rounded bg-rose-100 px-1 font-medium text-rose-700 line-through dark:bg-rose-950/50 dark:text-rose-300">
+              <span className="rounded bg-rose-100 px-1 font-medium text-rose-700 line-through dark:bg-rose-400/15 dark:text-rose-300">
                 he have
               </span>{" "}
               →{" "}
-              <span className="rounded bg-emerald-100 px-1 font-semibold text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300">
+              <span className="rounded bg-emerald-100 px-1 font-semibold text-emerald-700 dark:bg-emerald-400/15 dark:text-emerald-300">
                 is he
               </span>{" "}
               Para idade, o inglês usa o verbo <em>be</em>, não <em>have</em>.
@@ -292,7 +292,7 @@ function ChatPreview() {
           </div>
 
           {/* Suggestions */}
-          <div className="max-w-[90%] rounded-xl border border-brand-100 bg-brand-50/70 p-3 dark:border-brand-900/50 dark:bg-brand-950/30">
+          <div className="max-w-[90%] rounded-xl border border-brand-100 bg-brand-50/70 p-3 dark:border-brand-400/30 dark:bg-slate-800/70">
             <p className="mb-1.5 text-[10px] font-bold uppercase tracking-wide text-brand-600 dark:text-brand-300">
               💬 Ways to continue
             </p>

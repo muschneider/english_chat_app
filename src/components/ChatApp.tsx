@@ -325,7 +325,6 @@ export function ChatApp({
       messages.some((m) => m.role === "teacher" && mentionsName(m.content, scene.personaName)));
   const personaName = introduced && scene ? scene.personaName : null;
   const avatar = personaName ? personaName.charAt(0).toUpperCase() : "?";
-  const latestReplyId = [...messages].reverse().find((m) => m.role === "teacher")?.id;
   const initial = user.name.trim().charAt(0).toUpperCase() || "?";
 
   return (
@@ -434,7 +433,6 @@ export function ChatApp({
                 <MessageBubble
                   key={m.id}
                   message={m}
-                  isLatestReply={m.id === latestReplyId}
                   avatar={avatar}
                   personaName={personaName}
                   nativeLanguage={user.nativeLanguage}

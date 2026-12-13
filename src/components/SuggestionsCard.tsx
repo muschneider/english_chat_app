@@ -18,29 +18,22 @@ const OPTIONS = [
  * plain text on purpose, not buttons that fill the input: typing the sentence
  * yourself is the practice.
  *
- * Open on the newest reply only; older ones answer something the conversation
- * has moved past. A card the learner toggled stays the way they left it.
+ * Always starts closed: the learner tries to answer on their own first, and
+ * opens it only when they get stuck.
  */
-export function SuggestionsCard({
-  suggestions,
-  defaultOpen = false,
-}: {
-  suggestions: Suggestions;
-  defaultOpen?: boolean;
-}) {
-  const [toggled, setToggled] = useState<boolean | null>(null);
-  const open = toggled ?? defaultOpen;
+export function SuggestionsCard({ suggestions }: { suggestions: Suggestions }) {
+  const [open, setOpen] = useState(false);
 
   const options = OPTIONS.filter((o) => suggestions[o.key].trim());
   if (options.length === 0) return null;
 
   return (
-    <div className="mt-3 overflow-hidden rounded-2xl border border-brand-200/80 bg-brand-50/40 dark:border-brand-800/50 dark:bg-slate-900/60">
+    <div className="mt-3 overflow-hidden rounded-2xl border border-brand-200/80 bg-brand-50/40 dark:border-brand-400/30 dark:bg-slate-800/70">
       <button
         type="button"
-        onClick={() => setToggled(!open)}
+        onClick={() => setOpen(!open)}
         aria-expanded={open}
-        className="flex w-full items-center justify-between gap-2 px-4 py-2.5 text-left transition hover:bg-brand-100/50 dark:hover:bg-slate-800/50"
+        className="flex w-full items-center justify-between gap-2 px-4 py-2.5 text-left transition hover:bg-brand-100/50 dark:hover:bg-slate-700/40"
       >
         <span className="flex items-center gap-2 text-sm font-semibold uppercase tracking-wide text-brand-700 dark:text-brand-300">
           <span
@@ -66,7 +59,7 @@ export function SuggestionsCard({
       </button>
 
       {open && (
-        <ul className="space-y-3 border-t border-brand-200/60 px-4 pb-4 pt-3.5 dark:border-brand-800/50">
+        <ul className="space-y-3 border-t border-brand-200/60 px-4 pb-4 pt-3.5 dark:border-brand-400/20">
           {options.map((o) => (
             <li key={o.key} className="flex gap-3">
               <span
