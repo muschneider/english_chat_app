@@ -14,7 +14,8 @@
     "db:studio": "drizzle-kit studio",
     "db:apply": "node --env-file=.env.local scripts/apply-migration.ts",
     "db:seed": "node --env-file=.env.local scripts/seed-admin.ts",
-    "bench:models": "tsx --tsconfig tsconfig.json scripts/bench-models.ts"
+    "bench:models": "tsx --tsconfig tsconfig.json scripts/bench-models.ts",
+    "bench:voice": "tsx --tsconfig tsconfig.json scripts/bench-voice.ts"
   },
   "engines": {
     "node": ">=20"

@@ -15,6 +15,8 @@ const bodySchema = z.object({
   daypart: z.enum(DAYPARTS).optional(),
   /** The learner's LOCAL weekday, computed on the client. */
   weekday: z.enum(WEEKDAYS).optional(),
+  /** They said it into the microphone: `message` is a transcript. */
+  spoken: z.boolean().optional(),
 });
 
 /**

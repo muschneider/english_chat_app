@@ -19,8 +19,12 @@ import {
  *                 written around the facts rolled in persona.ts. The learner
  *                 waits for it after pressing "Nova".
  * - `translate` — the on-demand translate button. Short and trivial.
+ * - `transcribe` — what the learner said into the microphone, as text
+ *                 (voice.ts). Accuracy first: a beginner's accent has to be
+ *                 understood without their grammar being fixed. Then the wait,
+ *                 which comes before everything else in a spoken turn.
  */
-export type ModelTask = "chat" | "panels" | "persona" | "translate";
+export type ModelTask = "chat" | "panels" | "persona" | "translate" | "transcribe";
 
 /** OpenRouter's unified `reasoning.effort`. Not every model takes every value. */
 export type ReasoningEffort = "none" | "minimal" | "low" | "medium" | "high";
@@ -40,6 +44,12 @@ export interface ModelRoute {
    * with the request.
    */
   fallbacks: readonly string[];
+  /**
+   * OpenRouter's `service_tier`. "priority" pays a little more for a shorter
+   * and, above all, steadier wait where the provider sells one. Left out, the
+   * standard tier.
+   */
+  serviceTier?: "priority";
 }
 
 export interface ModelCallOptions {
@@ -94,6 +104,43 @@ export interface ModelCallOptions {
  *                      and the learner is waiting on it
  *   translate          gpt-6-luna none: 0.7 s instead of 3.4 s
  *
+ *   transcribe — measured with `npm run bench:voice` (scripts/bench-voice.ts),
+ *   December 2026: sixteen things a Brazilian A1–B1 learner says in this app,
+ *   each with labelled grammar mistakes, read twice — with a beginner's heavy
+ *   accent plus noise, and with a light one — and encoded as a browser records.
+ *   "Mistakes" counts what the correction card depends on, out of 62: KEPT as
+ *   said, FIXED by the transcriber (the mistake vanishes from the card), or
+ *   LOST (misheard).
+ *
+ *                       WER heavy / light   kept/FIXED/lost   p50 / p90
+ *   gemini-4-hydrogen   3% / 0%             57–59/2–3/1–2     3.0 / 3.8 s  ← chosen
+ *     minimal, priority (2 runs)                              ~$0.0058 a message,
+ *                                                             speech gate included
+ *                       standard tier: same accuracy, 3.8 / 5.3 s, ~half the cost.
+ *                       It always thinks first (180–500 tokens at `minimal`),
+ *                       which is most of what it costs: "none" is refused
+ *                       ("Reasoning is mandatory"), and a 128-token thinking
+ *                       budget made it think MORE — up to 4,096, then no answer.
+ *   gemini-3.8-flash    4–6% / 1–3%         46–53/5–10/3–6    2.6–4.0 / 3.4–4.6 s
+ *     minimal, priority (4 runs)                              ~$0.0013  ← fallback
+ *                       Its one recurring slip: giving a subjectless "is very
+ *                       good" back its "it" — the commonest Brazilian mistake,
+ *                       the one the correction card most needs to show. On the
+ *                       standard tier, 10–13 s spikes (p90 7.5 s).
+ *   gpt-4o-transcribe   11% / 0%            49/3/10           1.2 / 2.3 s
+ *   elevenlabs scribe-2 12% / 3%            40/9/13           0.8 / 1.0 s
+ *   gpt-transcribe      25% / 5%            32/13/17          1.0 / 1.2 s
+ *   whisper-1           40% / 6%            24/16/22          1.7 / 2.3 s — and on
+ *                       clear speech it rewrites the learner: "he has 5 years,
+ *                       he speaks", "3 coffees per day", "it's very hot"
+ *   Without the line the learner is answering, gemini-3.8-flash goes from 4%
+ *   to 7% on the heavy accent: the context is part of the choice.
+ *   The dedicated speech-to-text models (Whisper, GPT-4o Transcribe, Scribe…)
+ *   are faster, but none of them can be told what was just said to the learner
+ *   or that their mistakes must stay. One of them still runs alongside, as the
+ *   speech gate: language models hear words in silence (voice.ts).
+ *   Runs of the same model vary by a few mistakes; ranges are across runs.
+ *
  * A reply turn (chat + panels) costs ~$0.0005 with the shared instructions
  * served from cache (~$0.0014 when the cache is cold), against ~$0.003 before.
  * Every call logs what it actually cost — grep the server logs for `[llm]`.
@@ -118,6 +165,12 @@ export const MODEL_ROUTES = {
     model: "openai/gpt-6-luna",
     reasoning: "none",
     fallbacks: ["anthropic/claude-haiku-5.5"],
+  },
+  transcribe: {
+    model: "google/gemini-4-hydrogen",
+    reasoning: "minimal",
+    serviceTier: "priority",
+    fallbacks: ["google/gemini-3.8-flash"],
   },
 } as const satisfies Record<ModelTask, ModelRoute>;
 
@@ -267,6 +320,7 @@ export function routeCall(route: ModelRoute) {
     providerOptions: {
       openrouter: {
         reasoning: { effort: route.reasoning },
+        ...(route.serviceTier ? { service_tier: route.serviceTier } : {}),
         ...(route.fallbacks.length > 0 ? { models: [...route.fallbacks] } : {}),
       },
     },
@@ -276,7 +330,7 @@ export function routeCall(route: ModelRoute) {
 /** `route` moved on to its first fallback model, or null when it has none. */
 export function fallbackRoute(route: ModelRoute): ModelRoute | null {
   const [next, ...rest] = route.fallbacks;
-  return next ? { model: next, reasoning: route.reasoning, fallbacks: rest } : null;
+  return next ? { ...route, model: next, fallbacks: rest } : null;
 }
 
 /**

@@ -15,7 +15,9 @@ e uma pergunta para devolver). Tudo **estritamente no seu nível** (A1 → C2),
 o que você escolhe nas configurações.
 
 Interface estilo mensageiro (WhatsApp/Telegram): a pessoa à esquerda, você à
-direita, input com **microfone** (fala → texto) e botão **ouvir** (texto → fala).
+direita. Dá para digitar ou **segurar o microfone e falar** — aí a pessoa
+**responde em voz alta**, com sotaque americano. Só a conversa é falada: a
+correção e as sugestões continuam na tela, como texto.
 
 ---
 
@@ -126,6 +128,58 @@ Depois de cada resposta, uma segunda chamada escreve os cartões
   guardados e usados **só nas sugestões**, para a resposta sugerida falar da
   sua vida de verdade. Gerenciável em `/settings`.
 
+### Voz: segure e fale
+
+Com a caixa de texto vazia, o botão redondo é um **microfone**: segure enquanto
+fala e solte para enviar (ou Espaço/Enter segurado, no teclado). Arrastar o dedo
+para longe do botão — ou Esc — cancela. Ao soltar:
+
+1. **Transcrição** (`POST /api/transcribe` → `transcribeLearner` em
+   [`src/lib/ai/voice.ts`](src/lib/ai/voice.ts)). Quem transcreve é um modelo
+   de linguagem que **ouve áudio** (`google/gemini-4-hydrogen`), não um
+   speech-to-text: só ele pode ser avisado do que a pessoa acabou de dizer —
+   que é o que resolve uma palavra deformada pelo sotaque ("Which beach?" →
+   "Copacabana") — e de que **os erros do aluno devem ficar**. O cartão de
+   correção julga exatamente esse texto: um transcritor que "conserta" o "I go
+   to the beach yesterday" esconde o erro que o aluno precisava ver.
+2. **O turno** segue como uma mensagem digitada, marcado como falado: a
+   correção não corrige ortografia, pontuação nem homófonos (são do
+   transcritor, não do aluno), e o cartão diz "What you said".
+3. **A resposta é falada** assim que fica completa — enquanto os cartões ainda
+   estão sendo escritos. Apertar o microfone interrompe a pessoa, como numa
+   conversa de verdade. Mensagens digitadas são respondidas só em texto; o
+   botão **Listen** toca qualquer resposta, na mesma voz.
+
+**Modelos que inventam.** Um modelo de linguagem que sabe o que foi perguntado
+"ouve" uma resposta no silêncio: com silêncio ou ruído depois de "Is this seat
+free?", o `gemini-3.8-flash` escreveu "Hi! Yes, of course. Please sit down." 12
+vezes em 12, qualquer que fosse o prompt. Por isso há duas barreiras antes de
+aceitar uma transcrição: uma checagem de volume no servidor (`speechSeconds`,
+grátis) que recusa silêncio e ruído constante sem chamar modelo nenhum, e um
+**porteiro** — `openai/gpt-transcribe`, um speech-to-text, que não inventa —
+chamado em paralelo: se ele não ouve palavra nenhuma, a transcrição é cancelada.
+Ele responde em ~0,9 s, antes da transcrição, então não acrescenta espera; e se
+o Gemini falhar, o texto dele (mais grosseiro com sotaque forte) é usado no
+lugar.
+
+**A voz da pessoa** é a ElevenLabs (`eleven-v4-turbo`), com uma voz americana
+escolhida pelo gênero da pessoa — sempre a mesma para a mesma pessoa
+(`voiceFor`). São vozes "Infinity": as vozes padrão da ElevenLabs (Sarah,
+Chris…) deixam de existir em 31/12/2026. O áudio chega como PCM em stream
+(`GET /api/speech?messageId=…`) e toca enquanto baixa
+([`src/lib/voice/player.ts`](src/lib/voice/player.ts)): a fala começa ~0,6 s
+depois do pedido. É por id de mensagem, nunca por texto livre — só falas reais
+da pessoa, nas conversas do próprio aluno, viram áudio (pago) — e fica no cache
+do navegador: "Listen" de novo não gera nem cobra de novo. Se a voz falhar, o
+navegador lê a frase com a voz dele.
+
+**No navegador**, a gravação é feita com um AudioWorklet
+([`public/voice/pcm-capture.worklet.js`](public/voice/pcm-capture.worklet.js),
+[`src/lib/voice/recorder.ts`](src/lib/voice/recorder.ts)) que entrega as
+amostras cruas, convertidas em WAV 16 kHz mono — o mesmo arquivo em Chrome,
+Edge, Firefox e Safari (o MediaRecorder grava WebM num e MP4 no outro). O
+microfone só funciona em HTTPS (ou `localhost`).
+
 ---
 
 ## Stack
@@ -134,7 +188,9 @@ Depois de cada resposta, uma segunda chamada escreve os cartões
 - **Tailwind CSS v4**
 - **Vercel AI SDK v7** (`ai`, `@ai-sdk/openai-compatible`) para o LLM
 - **OpenRouter** como gateway do LLM → **`openai/gpt-6-luna`**, com o esforço de
-  raciocínio ajustado por tarefa (ver abaixo)
+  raciocínio ajustado por tarefa (ver abaixo) — e da voz: transcrição com
+  **`google/gemini-4-hydrogen`**, fala com **ElevenLabs `eleven-v4-turbo`**, pela
+  mesma chave
 - **Neon PostgreSQL 18** + **Drizzle ORM**
 - Deploy na **Vercel**
 
@@ -160,6 +216,9 @@ tentativa de um JSON quebrado).
 | Correção + sugestões + memória (`panels`) | `openai/gpt-6-luna` | `low` | `openai/gpt-5.6-luna` |
 | Ficha da pessoa e cena (`persona`) | `openai/gpt-6-luna` | `low` | `openai/gpt-5.6-luna` |
 | Tradução | `openai/gpt-6-luna` | `none` | `anthropic/claude-haiku-5.5` |
+| Transcrição da sua voz (`transcribe`, tier `priority`) | `google/gemini-4-hydrogen` | `minimal` | `google/gemini-3.8-flash` |
+| Porteiro de fala (em paralelo à transcrição) | `openai/gpt-transcribe` | — | — |
+| Voz da pessoa (`SPEECH_ROUTE` em `voice.ts`) | `elevenlabs/eleven-v4-turbo` | — | `elevenlabs/eleven-flash-v2.5` |
 
 Medição de dezembro/2026, **feita antes das pessoas aleatórias** — com os
 prompts do tutor fixo (o "Sam") e os painéis antigos (kit, estruturas,
@@ -199,6 +258,60 @@ O que ficou de fora, e por quê:
 - **`low` no chat** — melhor que `none` (5 × 2) mas dobra a espera pelo primeiro
   caractere.
 
+#### Voz: medida com `npm run bench:voice`
+
+O benchmark de voz ([`scripts/bench-voice.ts`](scripts/bench-voice.ts)) grava
+16 frases típicas de um aluno brasileiro A1–B1 neste app — cada uma com o que a
+pessoa tinha acabado de dizer, os erros de gramática rotulados e as palavras
+ditas em português —, em duas vozes: sotaque de iniciante bem pesado com ruído
+de fundo, e sotaque leve. Tudo codificado como o navegador grava. Cada
+transcritor é pontuado pela taxa de erro de palavras (WER) e, para cada erro do
+aluno, se o texto o **manteve**, o **corrigiu** (o erro some do cartão — o pior
+resultado) ou o **perdeu** (ouviu errado):
+
+| Transcrição | WER pesado / leve | Erros mantidos / corrigidos / perdidos (de 62) | Espera p50 / p90 |
+| --- | --- | --- | --- |
+| **`gemini-4-hydrogen`** (escolhido) | 3% / 0% | 57–59 / 2–3 / 1–2 | 3,0 s / 3,8 s |
+| `gemini-3.8-flash` (reserva) | 4–6% / 1–3% | 46–53 / 5–10 / 3–6 | 2,6–4,0 s / 3,4–4,6 s |
+| `gpt-4o-transcribe` | 11% / 0% | 49 / 3 / 10 | 1,2 s / 2,3 s |
+| `elevenlabs/scribe-v2` | 12% / 3% | 40 / 9 / 13 | 0,8 s / 1,0 s |
+| `gpt-transcribe` | 25% / 5% | 32 / 13 / 17 | 1,0 s / 1,2 s |
+| `whisper-1` | 40% / 6% | 24 / 16 / 22 | 1,7 s / 2,3 s |
+
+O **Whisper** sofre com sotaque forte ("I got to be ash which me whiffy") e, em
+fala clara, **reescreve o aluno**: "he has 5 years, he speaks", "3 coffees per
+day", "it's very hot" — exatamente os erros que o cartão precisa mostrar. Sem a
+frase a que o aluno responde, o Flash vai de 4% para 7% no sotaque pesado: o
+contexto faz parte da escolha. Os detalhes (incluindo outros 12 transcritores
+testados) estão em `MODEL_ROUTES`.
+
+Para a voz da pessoa, cada candidato leu quatro falas; um juiz de áudio de
+outro laboratório (`google/gemini-4-hydrogen`) disse qual sotaque ouvia e
+comparou as vozes **duas a duas, às cegas** ("qual soa mais como um americano
+de verdade conversando?"). Todas as finalistas soaram americanas; a ElevenLabs
+venceu a Microsoft (7×1), a xAI (4×0) e o Kokoro (6×2), e o `eleven-v4-turbo`
+venceu o `eleven-flash-v2.5` com a mesma voz (3×1 na feminina e na masculina),
+com o primeiro áudio em 0,5–0,7 s. Ele não aceita `speed`, mas já fala ~25%
+mais devagar que o Flash, com pausas naturais. Tabela completa em
+`SPEECH_ROUTE`.
+
+**Custo de um turno falado**: ~US$ 0,006 da transcrição (porteiro incluído) +
+~US$ 0,004 da voz (≈100 caracteres) + o turno de texto — uns US$ 0,01, contra
+US$ 0,0005 de um turno digitado. Os botões mais baratos, se precisar: a
+transcrição no tier padrão (metade do preço, ~0,8 s a mais) ou no
+`gemini-3.8-flash` (~1/5, um pouco menos fiel aos erros); a voz no
+`x-ai/grok-voice-tts-1.0` (~1/4 do preço, perdeu nos duelos).
+
+> **Créditos e chamadas simultâneas.** A OpenRouter reserva crédito para cada
+> chamada em andamento, e uma chamada de speech-to-text (o porteiro) reserva bem
+> mais do que custa: ~US$ 0,70–1,00 enquanto dura. Medido com US$ 2,12 livres no
+> limite da chave: duas simultâneas passaram, a terceira voltou com **402**. Ou
+> seja, o crédito livre — o menor entre o saldo da conta e o que resta do limite
+> da chave — precisa de alguns dólares de folga para cada pessoa que possa estar
+> falando ao mesmo tempo. Se o porteiro levar 402, a transcrição é aceita sem
+> ele (a checagem de volume continua valendo) e o log mostra
+> `[voice] speech gate unavailable`.
+
 > Toda chamada deixa uma linha `[llm]` no log do servidor — modelo, provedor,
 > tokens (inclusive de cache e de raciocínio), custo em US$ e latência. É por
 > ela que se confere em produção o que o benchmark previu. Para avaliar um
@@ -220,8 +333,11 @@ Uma mensagem sua dispara **duas chamadas, uma depois da outra**:
    pessoa **acabou** de dizer. Enquanto isso, a tela mostra "Checking your
    sentence…" (o evento `reviewing` do stream).
 
-Se essa segunda chamada falhar, o turno é preservado sem os cartões: a
-resposta que o aluno já leu nunca é descartada.
+A resposta é gravada no banco no momento em que fica completa — o evento
+`reviewing` já leva o id dela —, e os cartões são acrescentados a ela depois.
+É esse id que o cliente usa para pedir a voz da pessoa, que então toca enquanto
+os cartões são escritos. Se a segunda chamada falhar, o turno é preservado sem
+os cartões: a resposta que o aluno já leu (e ouviu) nunca é descartada.
 
 Antes, uma única chamada `streamObject` produzia texto e painéis juntos: o
 modelo tinha que se comprometer com a estrutura JSON desde o primeiro token, e
@@ -454,13 +570,15 @@ src/
   app/
     api/chat/route.ts       # sua mensagem → resposta em stream + correção/sugestões
     api/session/route.ts    # cria conversa (pessoa nova) / carrega conversa
+    api/transcribe/route.ts # sua voz (WAV) → texto
+    api/speech/route.ts     # uma fala da pessoa → a voz dela (PCM em stream)
     api/translate/route.ts  # traduz um trecho curto para a língua do aluno
     forgot/page.tsx         # pedir link de redefinição de senha
     reset/page.tsx          # definir nova senha a partir do link do e-mail
     settings/page.tsx       # nível + língua + senha + memória
     page.tsx, layout.tsx, globals.css
   components/                # ChatApp, SceneCard, MessageBubble, FeedbackCard,
-                             # SuggestionsCard, ChatInput, TranslatableText,
+                             # SuggestionsCard, ChatInput, PushToTalk, TranslatableText,
                              # LanguageSettingsForm, LevelSettingsForm,
                              # auth/{AuthShell,LoginForm,RegisterForm,
                              # ForgotForm,ResetForm,ChangePasswordForm}...
@@ -476,6 +594,10 @@ src/
       chat-stream.ts         # leitura do stream NDJSON no cliente
       translate.ts           # chamada do tradutor
       translatePrompt.ts     # prompt focado do tradutor
+      voice.ts               # transcrição (+ porteiro de fala) e a voz da pessoa
+    voice/
+      recorder.ts            # microfone → WAV 16 kHz (AudioWorklet), no navegador
+      player.ts              # toca a voz da pessoa enquanto ela baixa (Web Audio)
     scene.ts                 # o que a tela pode saber da pessoa (cena + nome oculto)
     auth/
       actions.ts             # register, login, logout, aprovar/rejeitar,
@@ -496,10 +618,13 @@ src/
     time.ts                  # daypart, weekday e "há quanto tempo você sumiu"
     levels.ts                # níveis até o seu / o nível de cima (para os prompts)
     levelMeta.ts
+public/voice/
+  pcm-capture.worklet.js     # captura do microfone (roda na thread de áudio)
 drizzle/                     # migrações SQL geradas
 scripts/
   bench-models.ts            # benchmark de modelos (npm run bench:models)
   bench-fixtures.ts          # conversas com erros rotulados + a pessoa fixa delas
+  bench-voice.ts             # benchmark de transcrição e de vozes (npm run bench:voice)
   reset-conversations.ts     # apaga todas as conversas (CONFIRM=YES)
 ```
 
@@ -528,7 +653,14 @@ scripts/
 - **Nível estrito** → coluna `users.english_level` (escolhida no `/register`,
   editável em `/settings`), lida **a cada turno**: mudar o nível vale a partir
   da próxima mensagem, inclusive na conversa atual. Nada a muda sozinho.
-- **Voz** → Web Speech API (mic e "listen"), client-side, com fallback.
+- **Voz** → segurar o microfone: `usePushToTalk` (`PushToTalk.tsx`) grava com
+  `lib/voice/recorder.ts`; `ChatApp.tsx` manda o WAV para `POST /api/transcribe`
+  (`transcribeLearner`) com a última fala da pessoa como contexto, e envia o
+  texto como um turno com `spoken: true` (vira `TurnContext.spoken` na correção
+  e `PersonaTurn.learnerSpoke` no turno gravado — o que põe o ícone 🎤 na sua
+  bolha e o "What you said" no cartão). No `reviewing`, a resposta de um turno
+  falado toca sozinha (`personaVoice.play` → `GET /api/speech`); "Listen" toca
+  qualquer uma.
 - **Língua nativa + tradução sob demanda** → coluna `users.native_language`
   (escolhida no `/register`, editável em `/settings`). Decide a língua das
   explicações no A1/A2 e ajuda a correção a antecipar erros típicos de falantes
@@ -556,7 +688,8 @@ scripts/
 > `topic_context`, `recent_error_score`, `level_drift`,
 > `turns_since_assessment`, `error_patterns`, `detected_patterns`) seguem
 > declaradas em `schema.ts`, marcadas como legadas: apagá-las deve ser uma
-> migração própria, deliberada.
+> migração própria, deliberada. A voz não precisou de migração: o "falado" vive
+> no `payload` (jsonb) da resposta.
 
 ---
 
@@ -573,3 +706,15 @@ Coisas que valem a pena e que **não** foram implementadas:
 3. **Medir de novo.** O benchmark já está atualizado para os prompts novos
    (`--persona` inclusive), mas os números de `MODEL_ROUTES` são da versão
    anterior.
+4. **Voz mais cedo.** A voz só é pedida quando a resposta inteira está pronta
+   (~1 s depois do primeiro caractere). Mandar cada frase para a ElevenLabs
+   assim que ela termina começaria a falar antes, ao custo de várias chamadas
+   por resposta e de juntar os pedaços sem emenda audível.
+5. **Áudio de aprendizes de verdade no benchmark.** O sotaque de
+   `npm run bench:voice` é sintético (vozes pt-BR lendo inglês). Gravações
+   reais de alunos mediriam melhor: cada uma entraria como uma frase em
+   `UTTERANCES` (o que foi dito, os erros rotulados) e um arquivo em
+   `.bench/voice/clips`.
+6. **Pronúncia.** A transcrição recupera a palavra que o aluno quis dizer, mas
+   não diz a ele qual palavra ele pronunciou mal. O mesmo modelo que ouve o
+   áudio poderia apontar isso no cartão de correção.

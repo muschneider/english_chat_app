@@ -263,6 +263,31 @@ export async function getLatestSessionForUser(
   return loadTranscript(withPersona(row));
 }
 
+/**
+ * One of the persona's lines and who said it, for its voice (/api/speech).
+ * Null unless the message is a reply in one of `userId`'s conversations — the
+ * ownership check lives in the WHERE clause.
+ */
+export async function getPersonaLine(
+  messageId: string,
+  userId: string,
+): Promise<{ text: string; persona: Persona } | null> {
+  const [row] = await db
+    .select({ content: messages.content, persona: sessions.persona })
+    .from(messages)
+    .innerJoin(sessions, eq(sessions.id, messages.sessionId))
+    .where(
+      and(
+        eq(messages.id, messageId),
+        eq(messages.role, "teacher"),
+        eq(sessions.userId, userId),
+        isNotNull(sessions.persona),
+      ),
+    )
+    .limit(1);
+  return row?.persona ? { text: row.content, persona: row.persona } : null;
+}
+
 async function loadTranscript(
   session: (SessionRow & { persona: Persona }) | null,
 ): Promise<{ session: ClientSession; messages: ClientMessage[] } | null> {
@@ -285,7 +310,9 @@ async function loadTranscript(
 // Behind them are two model calls, one after the other: the persona's reply,
 // streamed as free text (that's what `partial` carries), then the correction
 // and the suggestions as one JSON object, which only arrive with `done`. The
-// reply reaches the screen without waiting for any JSON to be decided.
+// reply reaches the screen without waiting for any JSON to be decided, and is
+// saved the moment it's complete (`reviewing`), so its voice can start while
+// the panels are being written.
 // ---------------------------------------------------------------------------
 
 export interface AdvanceArgs {
@@ -296,6 +323,8 @@ export interface AdvanceArgs {
   daypart?: Daypart;
   /** The learner's LOCAL weekday. */
   weekday?: Weekday;
+  /** They said it into the microphone: `message` is a transcript. */
+  spoken?: boolean;
 }
 
 function ndjsonLine(value: unknown): Uint8Array {
@@ -303,8 +332,9 @@ function ndjsonLine(value: unknown): Uint8Array {
 }
 
 /**
- * The learner said something: persist it, stream the persona's reply, then
- * write the correction and the suggestions around it and persist the turn.
+ * The learner said something: persist it, stream the persona's reply and
+ * persist that, then write the correction and the suggestions around it and
+ * add them to the reply.
  *
  * Returns a streamed `Response` (NDJSON). Returns `null` only when the
  * conversation can't be found or the message is empty, in which case the
@@ -340,6 +370,7 @@ export async function advanceConversationStream(
     gap,
     firstReply,
     learnerMessage: text,
+    spoken: args.spoken,
   };
 
   const stream = new ReadableStream<Uint8Array>({
@@ -359,7 +390,17 @@ export async function advanceConversationStream(
         conversation = conversation.trim();
         if (!conversation) throw new Error("The model returned an empty reply.");
 
-        controller.enqueue(ndjsonLine({ type: "reviewing" }));
+        // Saved as soon as it's complete, before its panels: the client needs
+        // its id to ask for its voice (/api/speech), which then plays while the
+        // panels are written. If the panels never come, the reply the learner
+        // has already read and heard still stands.
+        const [replyRow] = await db
+          .insert(messages)
+          .values({ sessionId, role: "teacher", content: conversation })
+          .returning();
+        controller.enqueue(
+          ndjsonLine({ type: "reviewing", teacherMessage: toClientMessage(replyRow) }),
+        );
 
         // 2. The correction and the suggestions, once the reply exists — the
         //    suggestions are ways to answer it.
@@ -380,14 +421,16 @@ export async function advanceConversationStream(
           conversation,
           level,
           learnerMessage: text,
+          ...(args.spoken ? { learnerSpoke: true } : {}),
           feedback: panels?.feedback ?? null,
           suggestions: panels?.suggestions ?? null,
           memoryUpdates: panels?.memoryUpdates ?? [],
         };
 
         const [teacherRow] = await db
-          .insert(messages)
-          .values({ sessionId, role: "teacher", content: conversation, payload: turn })
+          .update(messages)
+          .set({ payload: turn })
+          .where(eq(messages.id, replyRow.id))
           .returning();
         await upsertUserMemories(userId, turn.memoryUpdates);
         await db

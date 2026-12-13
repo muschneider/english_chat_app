@@ -10,8 +10,9 @@
  *
  *   userMessage — the learner's message, as persisted (real id and createdAt).
  *   partial     — repeatedly, the persona's reply so far, growing token by token.
- *   reviewing   — the reply is complete; the correction and the suggestions are
- *                 being written.
+ *   reviewing   — the reply is complete and persisted (`teacherMessage`, still
+ *                 without panels: its id is what its voice is asked for by);
+ *                 the correction and the suggestions are being written.
  *   done        — everything is persisted: the final message, with its panels.
  *   error       — instead of `done`, when the turn could not be completed.
  */
@@ -39,6 +40,7 @@ export interface ChatStreamPartial {
 }
 export interface ChatStreamReviewing {
   type: "reviewing";
+  teacherMessage: ClientMessageLike;
 }
 export interface ChatStreamDone {
   type: "done";

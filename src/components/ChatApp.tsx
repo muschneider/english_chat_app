@@ -9,6 +9,8 @@ import type { AppUser } from "@/lib/auth/types";
 import { logoutAction } from "@/lib/auth/actions";
 import { currentDaypart, currentWeekday } from "@/lib/time";
 import { readChatStream } from "@/lib/ai/chat-stream";
+import { personaVoice } from "@/lib/voice/player";
+import type { Recording } from "@/lib/voice/recorder";
 import { MessageBubble } from "./MessageBubble";
 import { TypingIndicator } from "./TypingIndicator";
 import { ChatInput } from "./ChatInput";
@@ -24,10 +26,11 @@ interface SessionPayload {
 }
 
 /**
- * Where a turn is: waiting for the first word of the reply, watching it stream
- * in, or waiting for the correction and the suggestions that go around it.
+ * Where a turn is: turning what they said into text (a spoken turn only),
+ * waiting for the first word of the reply, watching it stream in, or waiting
+ * for the correction and the suggestions that go around it.
  */
-type Phase = "idle" | "waiting" | "streaming" | "reviewing";
+type Phase = "idle" | "transcribing" | "waiting" | "streaming" | "reviewing";
 
 export function ChatApp({ user }: { user: AppUser }) {
   const [sessionId, setSessionId] = useState<string | null>(null);
@@ -38,9 +41,14 @@ export function ChatApp({ user }: { user: AppUser }) {
   const [creating, setCreating] = useState(false);
   const [phase, setPhase] = useState<Phase>("idle");
   const [error, setError] = useState<string | null>(null);
+  /** Learner messages said into the microphone in this visit (older ones: see `spoken`). */
+  const [spokenIds, setSpokenIds] = useState<ReadonlySet<string>>(new Set());
 
   const bottomRef = useRef<HTMLDivElement>(null);
   const booted = useRef(false);
+
+  // Leaving the chat silences the persona.
+  useEffect(() => () => personaVoice.stop(), []);
 
   const sending = phase !== "idle";
   const loading = booting || creating;
@@ -112,6 +120,7 @@ export function ChatApp({ user }: { user: AppUser }) {
   // failure leaves the learner where they were instead of on an empty page.
   const handleNewConversation = async () => {
     if (sending || loading) return;
+    personaVoice.stop();
     setError(null);
     setCreating(true);
     try {
@@ -123,10 +132,55 @@ export function ChatApp({ user }: { user: AppUser }) {
     }
   };
 
-  const handleSend = async (text: string) => {
+  const handleSend = (text: string) => {
     if (!sessionId || sending) return;
     setError(null);
+    void runTurn(sessionId, text, false);
+  };
 
+  /** They held the button and talked: what they said becomes their message. */
+  const handleVoice = async (recording: Recording) => {
+    if (!sessionId || sending) return;
+    setError(null);
+    setPhase("transcribing");
+
+    // What the transcriber needs to hear an accented word right: the line
+    // they're answering — or, before anyone has spoken, the scene.
+    const form = new FormData();
+    form.append("audio", recording.wav, "voice.wav");
+    const lastReply = messages.findLast((m) => m.role === "teacher");
+    if (lastReply) form.append("replyingTo", lastReply.content);
+    else if (scene) form.append("scene", scene.text);
+
+    let text: string;
+    try {
+      const res = await fetch("/api/transcribe", { method: "POST", body: form });
+      if (!res.ok) throw new Error(`transcribe HTTP ${res.status}`);
+      text = ((await res.json()) as { text: string }).text.trim();
+    } catch {
+      setPhase("idle");
+      setError("Não consegui entender o áudio agora. Tente de novo.");
+      return;
+    }
+    if (!text) {
+      setPhase("idle");
+      setError("Não ouvi nenhuma palavra nessa gravação. Tente de novo, falando perto do microfone.");
+      return;
+    }
+    await runTurn(sessionId, text, true);
+  };
+
+  /** Pressing the talk button cuts the persona off, like it would in person. */
+  const handleTalkStart = useCallback(() => {
+    personaVoice.stop();
+    setError(null);
+  }, []);
+
+  /**
+   * One turn: their message out, the reply streamed back. A spoken turn is
+   * answered aloud as well, as soon as the reply is complete.
+   */
+  const runTurn = async (sessionId: string, text: string, spoken: boolean) => {
     const optimistic: ClientMessage = {
       id: `temp-user-${Date.now()}`,
       role: "user",
@@ -135,14 +189,16 @@ export function ChatApp({ user }: { user: AppUser }) {
       createdAt: new Date().toISOString(),
     };
     // The reply bubble only appears with its first word; until then the typing
-    // indicator stands in for it. Once the server has persisted everything,
-    // `done` swaps it for the real message, with its correction and
-    // suggestions.
+    // indicator stands in for it. `reviewing` swaps it for the persisted reply
+    // (the id its voice is asked for by), and `done` for the final one, with
+    // its correction and suggestions.
     const tempReplyId = `temp-reply-${Date.now()}`;
     setMessages((prev) => [...prev, optimistic]);
+    if (spoken) setSpokenIds((prev) => new Set(prev).add(optimistic.id));
     setPhase("waiting");
 
     let finished = false;
+    let replied = false;
     let failure: string | null = null;
     try {
       const res = await fetch("/api/chat", {
@@ -153,6 +209,7 @@ export function ChatApp({ user }: { user: AppUser }) {
           message: text,
           daypart: currentDaypart(),
           weekday: currentWeekday(),
+          ...(spoken ? { spoken: true } : {}),
         }),
       });
       if (!res.ok) throw new Error("chat failed");
@@ -164,6 +221,7 @@ export function ChatApp({ user }: { user: AppUser }) {
             setMessages((prev) =>
               prev.map((m) => (m.id === optimistic.id ? msg.userMessage : m)),
             );
+            if (spoken) setSpokenIds((prev) => new Set(prev).add(msg.userMessage.id));
             break;
           case "partial": {
             const content = msg.partial.conversation;
@@ -185,17 +243,30 @@ export function ChatApp({ user }: { user: AppUser }) {
             );
             break;
           }
-          case "reviewing":
+          case "reviewing": {
+            const reply = msg.teacherMessage;
+            replied = true;
             setPhase("reviewing");
+            setMessages((prev) =>
+              prev.some((m) => m.id === tempReplyId)
+                ? prev.map((m) => (m.id === tempReplyId ? reply : m))
+                : [...prev, reply],
+            );
+            // Talked to, they're answered aloud — while the panels are written.
+            if (spoken) void personaVoice.play(reply.id, reply.content);
             break;
-          case "done":
+          }
+          case "done": {
             finished = true;
-            setMessages((prev) => [
-              ...prev.filter((m) => m.id !== tempReplyId),
-              msg.teacherMessage,
-            ]);
+            const reply = msg.teacherMessage;
+            setMessages((prev) =>
+              prev.some((m) => m.id === reply.id)
+                ? prev.map((m) => (m.id === reply.id ? reply : m))
+                : [...prev.filter((m) => m.id !== tempReplyId), reply],
+            );
             setLevel(msg.level as CEFRLevel);
             break;
+          }
           case "error":
             failure = msg.error;
             break;
@@ -206,12 +277,26 @@ export function ChatApp({ user }: { user: AppUser }) {
     } finally {
       if (!finished) {
         // A reply that was never saved would vanish on reload, so it goes now.
+        // One that reached `reviewing` was saved, and stays: only its
+        // correction and suggestions are missing.
         setMessages((prev) => prev.filter((m) => m.id !== tempReplyId));
-        setError(failure ?? "Could not get a reply. Please try again.");
+        setError(
+          replied
+            ? "Could not check your sentence this time."
+            : (failure ?? "Could not get a reply. Please try again."),
+        );
       }
       setPhase("idle");
     }
   };
+
+  // Spoken messages from earlier visits: the reply to each remembers it.
+  const spoken = new Set(spokenIds);
+  messages.forEach((m, i) => {
+    if (m.role !== "teacher" || !m.payload?.learnerSpoke) return;
+    const said = messages.slice(0, i).findLast((prev) => prev.role === "user");
+    if (said) spoken.add(said.id);
+  });
 
   // The person's name stays hidden until they say it themselves.
   const introduced =
@@ -336,8 +421,23 @@ export function ChatApp({ user }: { user: AppUser }) {
                   avatar={avatar}
                   personaName={personaName}
                   nativeLanguage={user.nativeLanguage}
+                  spoken={spoken.has(m.id)}
                 />
               ))}
+
+              {phase === "transcribing" && (
+                <div className="animate-bubble-in flex justify-end" aria-live="polite" aria-label="Transcribing">
+                  <div className="flex items-center gap-2 rounded-2xl rounded-tr-sm bg-gradient-to-br from-brand-500 to-brand-600 px-4 py-3 text-white/90 shadow-sm">
+                    <svg className="h-4 w-4" viewBox="0 0 20 20" fill="currentColor" aria-hidden>
+                      <path d="M10 2a2.5 2.5 0 00-2.5 2.5v5a2.5 2.5 0 005 0v-5A2.5 2.5 0 0010 2z" />
+                      <path d="M5.5 9.5a.75.75 0 00-1.5 0 6 6 0 005.25 5.954V17H8a.75.75 0 000 1.5h4a.75.75 0 000-1.5h-1.25v-1.546A6 6 0 0016 9.5a.75.75 0 00-1.5 0 4.5 4.5 0 01-9 0z" />
+                    </svg>
+                    <span className="typing-dot h-2 w-2 rounded-full bg-white/80" />
+                    <span className="typing-dot h-2 w-2 rounded-full bg-white/80" style={{ animationDelay: "0.15s" }} />
+                    <span className="typing-dot h-2 w-2 rounded-full bg-white/80" style={{ animationDelay: "0.3s" }} />
+                  </div>
+                </div>
+              )}
 
               {phase === "waiting" && <TypingIndicator avatar={avatar} />}
 
@@ -364,7 +464,14 @@ export function ChatApp({ user }: { user: AppUser }) {
       </div>
 
       {/* Input */}
-      {!loading && sessionId && <ChatInput onSend={handleSend} disabled={sending} />}
+      {!loading && sessionId && (
+        <ChatInput
+          onSend={handleSend}
+          onVoice={handleVoice}
+          onTalkStart={handleTalkStart}
+          disabled={sending}
+        />
+      )}
     </div>
   );
 }

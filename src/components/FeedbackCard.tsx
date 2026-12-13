@@ -15,12 +15,15 @@ import { TranslatableText } from "./TranslatableText";
 export function FeedbackCard({
   feedback,
   sentence,
+  spoken = false,
   level,
   nativeLanguage,
 }: {
   feedback: Feedback;
   /** The learner's message, verbatim — what this card is about. */
   sentence: string;
+  /** They said it rather than wrote it: `sentence` is what was heard. */
+  spoken?: boolean;
   /**
    * The level the correction was WRITTEN at (`payload.level`), not the
    * learner's level right now. It decides whether the explanations below are
@@ -33,7 +36,7 @@ export function FeedbackCard({
     return (
       <div className="ml-11 max-w-[85%] rounded-2xl border border-emerald-200/80 bg-emerald-50/50 p-4 dark:border-emerald-900/50 dark:bg-emerald-950/25">
         <CardTitle className="text-emerald-700 dark:text-emerald-300" icon="✓">
-          Your sentence is correct
+          {spoken ? "What you said is correct" : "Your sentence is correct"}
         </CardTitle>
         <p className="whitespace-pre-wrap break-words text-sm italic text-slate-700 dark:text-slate-200">
           {sentence}
@@ -62,7 +65,7 @@ export function FeedbackCard({
       </CardTitle>
 
       <div>
-        <Label>Your sentence</Label>
+        <Label>{spoken ? "What you said" : "Your sentence"}</Label>
         <p className="whitespace-pre-wrap break-words text-sm italic text-slate-600 dark:text-slate-300">
           {sentence}
         </p>

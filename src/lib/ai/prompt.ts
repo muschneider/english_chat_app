@@ -54,6 +54,11 @@ export interface TurnContext {
    * answer THIS, so they can't be written without it.
    */
   personaReply?: string;
+  /**
+   * Panels only. The learner spoke `learnerMessage` instead of typing it: it
+   * is a transcript, so its spelling and punctuation are the transcriber's.
+   */
+  spoken?: boolean;
 }
 
 /** Who the learner is, for the panels. The persona is never told any of it. */
@@ -644,6 +649,13 @@ export function buildPanelsSystem(
   if (ctx.learnerMessage !== undefined) {
     exchange.push(
       `the_message_to_correct (their newest message — the ONLY one 'feedback' may judge):\n${JSON.stringify(ctx.learnerMessage)}`,
+    );
+  }
+  if (ctx.spoken) {
+    // Spoken, a message's spelling is a machine's: correcting it would teach
+    // nothing, and blame the learner for the transcriber.
+    exchange.push(
+      "how_they_sent_it: SPOKEN, not typed — the_message_to_correct is an automatic transcript of their voice. Spelling, punctuation, capital letters and words that sound the same (their / there, to / too) came from the transcriber, not from them: never correct or mention those. Correct everything they actually said: grammar, wrong words, missing words, expressions.",
     );
   }
   if (ctx.personaReply !== undefined) {

@@ -161,6 +161,11 @@ export interface PersonaTurn {
   level: CEFRLevel;
   /** The learner message `feedback` judges, verbatim — shown as "Your sentence". */
   learnerMessage: string;
+  /**
+   * They SAID it, holding the microphone button, rather than typing it: the
+   * message is a transcript. Absent on turns from before voice.
+   */
+  learnerSpoke?: boolean;
   /** Null only when the panels call failed; the reply itself still stands. */
   feedback: Feedback | null;
   suggestions: Suggestions | null;
