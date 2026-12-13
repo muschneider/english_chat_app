@@ -1,21 +1,31 @@
-import { and, asc, desc, eq, isNotNull } from "drizzle-orm";
+import { and, asc, desc, eq, isNotNull, sql } from "drizzle-orm";
 import type { ModelMessage } from "ai";
 import { db } from "@/lib/db";
-import { sessions, messages, users, userMemories } from "@/lib/db/schema";
+import {
+  conversationContexts,
+  sessions,
+  messages,
+  users,
+  userMemories,
+} from "@/lib/db/schema";
 import type { MessageRow, SessionRow, UserRow } from "@/lib/db/schema";
 import {
+  generateBriefPersonaDetails,
   generatePersonaDetails,
   generateTeacherPanels,
   streamTeacherChat,
 } from "@/lib/ai/teacher";
 import type { CEFRLevel, MemoryUpdate, PersonaTurn } from "@/lib/ai/schema";
-import type { LearnerProfile, TurnContext } from "@/lib/ai/prompt";
+import type { LearnerProfile, PersonaRequest, TurnContext } from "@/lib/ai/prompt";
 import {
+  buildBriefPersona,
   buildPersona,
+  fallbackBriefPersonaDetails,
   fallbackPersonaDetails,
   rollPersonaSeed,
   toSceneView,
   type Persona,
+  type PersonaBrief,
 } from "@/lib/ai/persona";
 import type { SceneView } from "@/lib/scene";
 import { getLanguage } from "@/lib/languages";
@@ -175,6 +185,11 @@ export interface CreateSessionOptions {
   daypart?: Daypart;
   /** The learner's LOCAL weekday. */
   weekday?: Weekday;
+  /**
+   * One of the learner's conversation contexts (lib/contexts.ts): the persona
+   * is written from it. Absent: Random.
+   */
+  contextId?: string;
 }
 
 /**
@@ -182,13 +197,17 @@ export interface CreateSessionOptions {
  *
  * Nobody says anything yet: the learner speaks first, from the scene. So this
  * only invents the persona — rolled in code, written by the model (see
- * lib/ai/persona.ts) — and stores it on the conversation.
+ * lib/ai/persona.ts) — and stores it on the conversation. From a context, the
+ * model writes the persona from the learner's brief instead, and the roll only
+ * fills what the brief leaves open.
+ *
+ * Null when `contextId` isn't one of the learner's contexts.
  */
 export async function createSession(
   userId: string,
   options: CreateSessionOptions = {},
-): Promise<{ session: ClientSession }> {
-  const [userRows, recentRows] = await db.batch([
+): Promise<{ session: ClientSession } | null> {
+  const [userRows, recentRows, contextRows] = await db.batch([
     db.select().from(users).where(eq(users.id, userId)),
     db
       .select({ persona: sessions.persona })
@@ -196,24 +215,35 @@ export async function createSession(
       .where(and(eq(sessions.userId, userId), isNotNull(sessions.persona)))
       .orderBy(desc(sessions.createdAt))
       .limit(RECENT_PERSONAS),
+    // Random asks for no context: `false` keeps it in the same round-trip
+    // without a second shape of batch.
+    db
+      .select({ name: conversationContexts.name, prompt: conversationContexts.prompt })
+      .from(conversationContexts)
+      .where(
+        options.contextId
+          ? and(
+              eq(conversationContexts.id, options.contextId),
+              eq(conversationContexts.userId, userId),
+            )
+          : sql`false`,
+      ),
   ]);
   const user = userRows[0];
   if (!user) throw new Error("User not found for new session.");
+  const context = contextRows[0];
+  if (options.contextId && !context) return null;
   const recent = recentRows.flatMap((row) => (row.persona ? [row.persona] : []));
 
-  const seed = rollPersonaSeed({ daypart: options.daypart, recent });
-  const details = await generatePersonaDetails({
-    seed,
+  const request: PersonaRequest = {
+    seed: rollPersonaSeed({ daypart: options.daypart, recent }),
     level: user.englishLevel,
     daypart: options.daypart,
     weekday: options.weekday,
-  }).catch((error: unknown) => {
-    // Non-fatal by design: a learner who pressed "Nova" gets a plainer person,
-    // built from the roll alone, rather than an error.
-    console.error("[persona] generation failed, using the roll alone", error);
-    return fallbackPersonaDetails(seed);
-  });
-  const persona = buildPersona(seed, details);
+  };
+  const persona = context
+    ? await writeBriefPersona(request, { label: context.name, text: context.prompt })
+    : await writeRandomPersona(request);
 
   const [session] = await db
     .insert(sessions)
@@ -226,6 +256,30 @@ export async function createSession(
     .returning();
 
   return { session: { id: session.id, scene: toSceneView(persona) } };
+}
+
+/** A Random persona: the model writes the story around the roll. */
+async function writeRandomPersona(request: PersonaRequest): Promise<Persona> {
+  const details = await generatePersonaDetails(request).catch((error: unknown) => {
+    // Non-fatal by design: a learner who pressed "Nova" gets a plainer person,
+    // built from the roll alone, rather than an error.
+    console.error("[persona] generation failed, using the roll alone", error);
+    return fallbackPersonaDetails(request.seed);
+  });
+  return buildPersona(request.seed, details);
+}
+
+/** A persona from one of the learner's contexts: the brief decides, the roll fills in. */
+async function writeBriefPersona(request: PersonaRequest, brief: PersonaBrief): Promise<Persona> {
+  const details = await generateBriefPersonaDetails({ ...request, brief: brief.text }).catch(
+    (error: unknown) => {
+      // Non-fatal for the same reason. The sheet then knows nothing of the
+      // brief, but the chat still gets the brief itself on every turn.
+      console.error("[persona] generation from a brief failed, using the roll alone", error);
+      return fallbackBriefPersonaDetails(request.seed);
+    },
+  );
+  return buildBriefPersona(request.seed, details, brief);
 }
 
 /** Load one of the learner's conversations and its full transcript. */
@@ -408,7 +462,7 @@ export async function advanceConversationStream(
           profile,
           memories,
           history: history.slice(-PANELS_HISTORY_LIMIT),
-          context: { ...context, personaReply: conversation },
+          context: { ...context, personaReply: conversation, brief: persona.brief },
         }).catch((error: unknown) => {
           // Non-fatal by design. The learner has already read the reply on
           // screen; losing the correction for one turn is a far smaller failure

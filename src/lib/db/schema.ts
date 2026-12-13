@@ -173,6 +173,35 @@ export const userMemories = pgTable(
 );
 
 /**
+ * Conversations the learner set up themselves, in /settings (lib/contexts.ts):
+ * who the other person is, where they are and what's going on, written like a
+ * prompt. "+ Nova" offers them next to Random.
+ *
+ * A conversation started from one copies the prompt into its persona
+ * (`sessions.persona.brief`) instead of pointing here, so editing or deleting
+ * a context never changes a conversation that already started.
+ */
+export const conversationContexts = pgTable(
+  "conversation_contexts",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id")
+      .references(() => users.id, { onDelete: "cascade" })
+      .notNull(),
+    // Shown in the "+ Nova" menu, and where a place's label goes in the chat.
+    name: text("name").notNull(),
+    prompt: text("prompt").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [index("conversation_contexts_user_idx").on(table.userId, table.createdAt)],
+);
+
+/**
  * Every message exchanged. User messages store plain text in `content`. The
  * persona's messages (role "teacher", a name from before personas) ALSO store
  * the panels around them — correction and suggestions — in `payload`.
@@ -291,4 +320,5 @@ export type MessageRow = typeof messages.$inferSelect;
 export type ErrorPatternRow = typeof errorPatterns.$inferSelect;
 export type DetectedPatternRow = typeof detectedPatterns.$inferSelect;
 export type UserMemoryRow = typeof userMemories.$inferSelect;
+export type ConversationContextRow = typeof conversationContexts.$inferSelect;
 export type PasswordResetTokenRow = typeof passwordResetTokens.$inferSelect;

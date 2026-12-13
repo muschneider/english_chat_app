@@ -19,11 +19,19 @@ import {
 } from "./provider";
 import { reportModelCall } from "./usage";
 import { panelsSchema, type Panels } from "./schema";
-import { personaDetailsSchema, type Persona, type PersonaDetails } from "./persona";
 import {
+  briefPersonaDetailsSchema,
+  personaDetailsSchema,
+  type BriefPersonaDetails,
+  type Persona,
+  type PersonaDetails,
+} from "./persona";
+import {
+  buildBriefPersonaSystem,
   buildChatSystem,
   buildPanelsSystem,
   buildPersonaSystem,
+  type BriefPersonaRequest,
   type LearnerProfile,
   type PersonaRequest,
   type SystemPrompt,
@@ -34,6 +42,8 @@ import {
  * Every model call of a conversation lives here:
  *
  *   - `generatePersonaDetails` — once, when the conversation starts.
+ *     (`generateBriefPersonaDetails` instead, when it starts from one of the
+ *     learner's contexts.)
  *   - `streamTeacherChat`      — every turn: the persona's reply, streamed.
  *   - `generateTeacherPanels`  — every turn, after it: correction + suggestions.
  *
@@ -294,6 +304,25 @@ export async function generatePersonaDetails(
     route: options.route ?? MODEL_ROUTES.persona,
     schema: personaDetailsSchema,
     system: buildPersonaSystem(request),
+    messages: [{ role: "user", content: "Create this person and the scene now." }],
+  });
+}
+
+/**
+ * Write a new persona from the learner's brief, with its roll as suggestions
+ * for what the brief leaves open (see persona.ts). Like
+ * `generatePersonaDetails`, it throws if even the retry fails, and the caller
+ * falls back to the roll alone.
+ */
+export async function generateBriefPersonaDetails(
+  request: BriefPersonaRequest,
+  options: ModelCallOptions = {},
+): Promise<BriefPersonaDetails> {
+  return generateStructured({
+    task: "persona",
+    route: options.route ?? MODEL_ROUTES.persona,
+    schema: briefPersonaDetailsSchema,
+    system: buildBriefPersonaSystem(request),
     messages: [{ role: "user", content: "Create this person and the scene now." }],
   });
 }

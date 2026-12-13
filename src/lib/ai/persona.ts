@@ -37,6 +37,14 @@ import {
  * the same person from the first message to the last: without it, the model
  * reinvents a slightly different person every turn and can never have a real
  * opinion, a running joke or a life.
+ *
+ * The learner can also describe the conversation themselves — a context in
+ * /settings (lib/contexts.ts), written like a prompt: who the other person is,
+ * where they are, what's going on. Then the model writes the persona from that
+ * BRIEF instead (`briefPersonaDetailsSchema`), and the roll only suggests what
+ * the brief leaves open, so the same brief still gives a different person
+ * each time. The brief is stored with the persona and goes to the chat on
+ * every turn, where it wins over the rest of the sheet.
  */
 
 export type Gender = "female" | "male";
@@ -130,7 +138,88 @@ export interface Persona {
   situation: string;
   /** What the learner was told about the moment — shown on the scene card. */
   scene: string;
+  /**
+   * The brief this persona was written from, verbatim — absent on Random ones.
+   * A copy, not a reference: editing or deleting the context later never
+   * changes a conversation that already started.
+   */
+  brief?: string;
 }
+
+/** One of the learner's contexts, as a persona is written from it. */
+export interface PersonaBrief {
+  /** The context's name, e.g. "Entrevista de emprego": shown where a place's label goes. */
+  label: string;
+  /** What the learner wrote: who the other person is, where, what's going on. */
+  text: string;
+}
+
+/**
+ * What the model writes for a persona from a brief: all of it. The brief
+ * decides whatever it mentions and the roll is only a suggestion for the rest,
+ * so even the rolled facts come back from the model, kept or replaced.
+ *
+ * Ordered for the model, which writes top to bottom: who they are comes first,
+ * because the name, the looks and the story all depend on it.
+ */
+export const briefPersonaDetailsSchema = z.object({
+  gender: z
+    .enum(["female", "male"])
+    .describe("What the brief says or implies; if it says nothing, the rolled one."),
+  age: z
+    .number()
+    .describe("In years. What the brief says or implies; if it says nothing, the rolled one."),
+  city: z
+    .string()
+    .describe(
+      "Where they live now: like 'Austin, Texas' in the US or Canada, just the city ('Osaka') elsewhere.",
+    ),
+  country: z.string().describe("The country they live in now, like 'USA' or 'Japan'."),
+  profession: z
+    .string()
+    .describe("What they do for a living, in a few words, like 'nurse' or 'retired bus driver'."),
+  name: z
+    .string()
+    .describe("A realistic FIRST name only. If the brief names them, that first name."),
+  appearance: personaDetailsSchema.shape.appearance,
+  personality: z
+    .string()
+    .describe(
+      "2–3 sentences: how their personality shows — what the brief says, plus the rolled traits that fit — habits, quirks, what makes them laugh, what annoys them.",
+    ),
+  background: personaDetailsSchema.shape.background,
+  interests: z
+    .string()
+    .describe(
+      "2–3 sentences: their hobbies — the brief's, or the rolled ones that fit — with specifics (since when, how good they are, one story), plus one or two other interests.",
+    ),
+  currentLife: personaDetailsSchema.shape.currentLife,
+  opinions: personaDetailsSchema.shape.opinions,
+  speakingStyle: personaDetailsSchema.shape.speakingStyle,
+  place: z
+    .string()
+    .describe(
+      "Where the conversation happens, in a few English words, like 'a hospital waiting room'.",
+    ),
+  placeEmoji: z.string().describe("ONE emoji for that place."),
+  situation: z
+    .string()
+    .describe(
+      "1–2 sentences, private to the person: what they are doing there right now and why — and how they know the learner, if they do.",
+    ),
+  scene: z
+    .string()
+    .describe(
+      "Shown to the LEARNER before they say anything: 2–3 short sentences in the second person that set the place and the moment the brief describes. Nothing about the person that the brief doesn't say — but their name when the learner already knows them, and never when they're meeting for the first time.",
+    ),
+});
+export type BriefPersonaDetails = z.infer<typeof briefPersonaDetailsSchema>;
+
+/** A brief's place isn't one of PLACES: it's wherever the brief says. */
+const BRIEF_PLACE_ID = "brief";
+const BRIEF_EMOJI = "💬";
+/** The scene when the model wrote none: true for any brief, and easy to read. */
+const BRIEF_FALLBACK_SCENE = "You are in the situation you described.";
 
 /** How far back each kind of repeat is avoided, in conversations. */
 const AVOID_RECENT = {
@@ -275,6 +364,64 @@ export function buildPersona(seed: PersonaSeed, details: PersonaDetails): Person
   };
 }
 
+/**
+ * A persona for a brief from the roll alone, for when the model can't be
+ * reached. It knows nothing of the brief — but the brief goes to the chat on
+ * every turn and wins over this sheet (see `buildChatSystem`), so the
+ * conversation still follows it.
+ */
+export function fallbackBriefPersonaDetails(
+  seed: PersonaSeed,
+  random: () => number = Math.random,
+): BriefPersonaDetails {
+  return {
+    ...fallbackPersonaDetails(seed, random),
+    gender: seed.gender,
+    age: seed.age,
+    city: seed.home.city,
+    country: seed.home.country,
+    profession: seed.profession,
+    place: "wherever the learner's brief says",
+    placeEmoji: BRIEF_EMOJI,
+    situation: "Is exactly where the learner's brief says, doing what it says.",
+    scene: BRIEF_FALLBACK_SCENE,
+  };
+}
+
+/** Merge a brief and what the model wrote from it into the character that gets stored. */
+export function buildBriefPersona(
+  seed: PersonaSeed,
+  details: BriefPersonaDetails,
+  brief: PersonaBrief,
+): Persona {
+  return {
+    name: firstName(details.name) || fallbackPersonaDetails(seed).name,
+    gender: details.gender,
+    age: Number.isFinite(details.age) && details.age > 0 ? Math.round(details.age) : seed.age,
+    city: details.city.trim() || seed.home.city,
+    country: details.country.trim() || seed.home.country,
+    profession: details.profession.trim() || seed.profession,
+    appearance: details.appearance.trim(),
+    personality: details.personality.trim(),
+    background: details.background.trim(),
+    interests: details.interests.trim(),
+    currentLife: details.currentLife.trim(),
+    opinions: details.opinions.trim(),
+    speakingStyle: details.speakingStyle.trim(),
+    place: {
+      id: BRIEF_PLACE_ID,
+      emoji: firstEmoji(details.placeEmoji) ?? BRIEF_EMOJI,
+      label: brief.label,
+      en: details.place.trim() || "wherever the learner's brief says",
+    },
+    situation: details.situation.trim(),
+    // Unlike a Random scene, this one may say their name: when the brief has
+    // the learner already knowing them, hiding it would be the odd thing.
+    scene: details.scene.trim() || BRIEF_FALLBACK_SCENE,
+    brief: brief.text,
+  };
+}
+
 /** What the client gets about a persona (see lib/scene.ts). */
 export function toSceneView(persona: Persona): SceneView {
   return {
@@ -295,4 +442,12 @@ function firstName(value: string): string {
 
 function capitalize(text: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+/** The first character of `value` if it is an emoji (a flag or a ZWJ sequence included). */
+function firstEmoji(value: string): string | null {
+  const [first] = new Intl.Segmenter("en", { granularity: "grapheme" }).segment(value.trim());
+  return first && /\p{Extended_Pictographic}|\p{Regional_Indicator}/u.test(first.segment)
+    ? first.segment
+    : null;
 }

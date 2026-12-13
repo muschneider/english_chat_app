@@ -5,7 +5,10 @@ inventada pela IA**, que você acabou de conhecer numa situação do dia a dia �
 uma cafeteria, a academia, o portão de embarque de um voo atrasado, a cozinha
 de uma festa. Você não escolhe com quem fala nem sabe quem é: a tela mostra só
 **a cena**, você puxa o assunto, e descobre nome, idade, trabalho e o resto
-conversando.
+conversando. Ou, se preferir, **monte a conversa do seu jeito**: nas
+configurações você descreve, como um prompt, quem é a pessoa, onde vocês estão
+e o que está acontecendo, e esse **contexto** aparece no **+ Nova**, ao lado do
+**Random**.
 
 A pessoa só conversa — nunca vira professor. A ajuda vem **em volta** da
 conversa, em cartões: depois de cada mensagem sua, a **correção de tudo** o que
@@ -61,6 +64,38 @@ conversa não escorregar para o português.
 resposta, a pessoa reage ao que você disse e se apresenta rapidinho (o primeiro
 nome e uma coisinha sobre ela). O cabeçalho só mostra o nome depois que ela o
 disse no chat (`mentionsName` em [`src/lib/scene.ts`](src/lib/scene.ts)).
+
+### Contextos: conversas do seu jeito
+
+Em `/settings` → **Contextos de conversa** você escreve, como um prompt, a
+conversa que quer — em português ou em inglês: "Você é recrutadora numa empresa
+de tecnologia em Austin e está me entrevistando por vídeo para uma vaga de
+desenvolvedor…". O **+ Nova** vira um menu: **Random** faz o de sempre, e cada
+contexto seu aparece logo abaixo
+([`src/lib/contexts.ts`](src/lib/contexts.ts)).
+
+A conversa de um contexto segue o mesmo caminho de uma Random, com o seu texto
+— o *brief* — no comando (`generateBriefPersonaDetails` em `teacher.ts`):
+
+- **O brief manda.** Tudo o que ele diz — quem a pessoa é, onde e quando, como
+  vocês se conhecem, o papel que ele te dá — vale como escrito. Ele é lido como
+  um prompt: "você" é a pessoa, "eu" é você.
+- **O sorteio só preenche o resto.** O que o brief não diz (nome, idade,
+  personalidade, hobbies…) vem do mesmo sorteio da Random, como sugestão — por
+  isso o mesmo contexto rende uma pessoa diferente a cada conversa.
+- **A cena** te coloca no papel, se o brief te der um. Se a pessoa já te
+  conhece (um amigo, um colega), a cena diz o nome dela, e ela não se
+  apresenta.
+- **O brief vai junto em todo turno**, para o chat e para a correção: o chat o
+  segue mesmo onde a ficha não deu conta, e as sugestões respondem dentro do
+  papel. O que é do papel ("sou um turista alemão") **não** vira memória sobre
+  você.
+- O que o brief **não** muda: o seu nível; a pessoa nunca corrige nem ensina
+  (a correção continua nos cartões); e ela admite ser uma IA se você perguntar
+  de verdade.
+
+O texto é **copiado** para a conversa (`sessions.persona.brief`): editar ou
+apagar um contexto não mexe nas conversas que já começaram com ele.
 
 ### Sempre no seu nível
 
@@ -214,7 +249,7 @@ tentativa de um JSON quebrado).
 | --- | --- | --- | --- |
 | Resposta da pessoa (`chat`, stream) | `openai/gpt-6-luna` | `none` | `anthropic/claude-haiku-5.5` |
 | Correção + sugestões + memória (`panels`) | `openai/gpt-6-luna` | `low` | `openai/gpt-5.6-luna` |
-| Ficha da pessoa e cena (`persona`) | `openai/gpt-6-luna` | `low` | `openai/gpt-5.6-luna` |
+| Ficha da pessoa e cena (`persona`, Random ou de um contexto) | `openai/gpt-6-luna` | `low` | `openai/gpt-5.6-luna` |
 | Tradução | `openai/gpt-6-luna` | `none` | `anthropic/claude-haiku-5.5` |
 | Transcrição da sua voz (`transcribe`, tier `priority`) | `google/gemini-4-hydrogen` | `minimal` | `google/gemini-3.8-flash` |
 | Porteiro de fala (em paralelo à transcrição) | `openai/gpt-transcribe` | — | — |
@@ -569,17 +604,18 @@ As rotas de API declaram `maxDuration = 60`, suficiente para a chamada do LLM
 src/
   app/
     api/chat/route.ts       # sua mensagem → resposta em stream + correção/sugestões
-    api/session/route.ts    # cria conversa (pessoa nova) / carrega conversa
+    api/session/route.ts    # cria conversa (Random ou de um contexto) / carrega conversa
     api/transcribe/route.ts # sua voz (WAV) → texto
     api/speech/route.ts     # uma fala da pessoa → a voz dela (PCM em stream)
     api/translate/route.ts  # traduz um trecho curto para a língua do aluno
     forgot/page.tsx         # pedir link de redefinição de senha
     reset/page.tsx          # definir nova senha a partir do link do e-mail
-    settings/page.tsx       # nível + língua + senha + memória
+    settings/page.tsx       # nível + língua + contextos + senha + memória
     page.tsx, layout.tsx, globals.css
-  components/                # ChatApp, SceneCard, MessageBubble, FeedbackCard,
-                             # SuggestionsCard, ChatInput, PushToTalk, TranslatableText,
-                             # LanguageSettingsForm, LevelSettingsForm,
+  components/                # ChatApp, NewConversationMenu, SceneCard, MessageBubble,
+                             # FeedbackCard, SuggestionsCard, ChatInput, PushToTalk,
+                             # TranslatableText, LanguageSettingsForm, LevelSettingsForm,
+                             # ConversationContextsSettings,
                              # auth/{AuthShell,LoginForm,RegisterForm,
                              # ForgotForm,ResetForm,ChangePasswordForm}...
   lib/
@@ -587,9 +623,11 @@ src/
       provider.ts            # OpenRouter: um modelo por tarefa (MODEL_ROUTES)
       usage.ts               # linha [llm] por chamada: tokens, cache, custo, latência
       schema.ts              # schemas Zod (correção, sugestões, memória) + PersonaTurn
-      persona.ts             # sorteio da pessoa + ficha (o que o modelo escreve)
+      persona.ts             # sorteio da pessoa + ficha (o que o modelo escreve),
+                             # da Random ou a partir do brief de um contexto
       persona-seeds.ts       # as listas do sorteio: lugares, cidades, profissões…
-      prompt.ts              # prompts da ficha, do chat e da correção (estável + volátil)
+      prompt.ts              # prompts da ficha (Random e brief), do chat e da
+                             # correção (estável + volátil)
       teacher.ts             # as chamadas: ficha, resposta em stream, correção
       chat-stream.ts         # leitura do stream NDJSON no cliente
       translate.ts           # chamada do tradutor
@@ -599,19 +637,22 @@ src/
       recorder.ts            # microfone → WAV 16 kHz (AudioWorklet), no navegador
       player.ts              # toca a voz da pessoa enquanto ela baixa (Web Audio)
     scene.ts                 # o que a tela pode saber da pessoa (cena + nome oculto)
+    contexts.ts              # contextos de conversa: limites e tipos (cliente e servidor)
     auth/
       actions.ts             # register, login, logout, aprovar/rejeitar,
                              # update level/language, forgetMemory,
+                             # contextos (criar/editar/apagar),
                              # forgot/reset/changePassword, logoutAllOther
       password.ts            # hash/verify (scrypt)
       reset.ts               # tokens de reset (criar, validar, consumir)
       session.ts             # sessão por cookie HttpOnly (auth_sessions)
-      validation.ts          # Zod (register, login, password, reset, change)
+      validation.ts          # Zod (register, login, password, reset, change, contexto)
     email/smtp.ts            # wrapper Nodemailer/SMTP (envio do e-mail de reset)
     languages.ts             # lista de línguas nativas suportadas (código + label)
     db/
       schema.ts              # users, auth_sessions, sessions (com a persona),
-                             # messages, user_memories, password_reset_tokens
+                             # messages, user_memories, conversation_contexts,
+                             # password_reset_tokens
                              # (+ tabelas e colunas legadas, sem uso)
       index.ts               # cliente Drizzle + Neon (lazy)
     services/conversation.ts # orquestra IA + banco: criar conversa, turno, memória
@@ -632,13 +673,20 @@ scripts/
 
 ## Como as funcionalidades mapeiam no código
 
-- **"+ Nova" → uma pessoa nova** → `ChatApp.tsx` chama `POST /api/session`, que
-  sorteia e escreve a pessoa (`createSession` em `services/conversation.ts`) e
-  devolve só a cena. Nenhuma mensagem é gerada: a tela mostra o `SceneCard` e
-  espera você falar.
+- **"+ Nova" → uma pessoa nova** → o menu (`NewConversationMenu.tsx`) oferece
+  Random e os seus contextos; `ChatApp.tsx` chama `POST /api/session` (com
+  `contextId`, quando é um contexto), que sorteia e escreve a pessoa
+  (`createSession` em `services/conversation.ts`) e devolve só a cena. Nenhuma
+  mensagem é gerada: a tela mostra o `SceneCard` e espera você falar.
+- **Contextos** → tabela `conversation_contexts` (por usuário: nome + prompt),
+  editada em `/settings` (`ConversationContextsSettings.tsx`, com as actions em
+  `lib/auth/actions.ts`). Ao começar uma conversa, o prompt é copiado para
+  `Persona.brief`; dali ele entra na ficha (`buildBriefPersonaSystem`), no chat
+  (`personaBlock`) e na correção (`TurnContext.brief`), em `prompt.ts`.
 - **A cena** → `SceneCard.tsx`, com botão 🌐 de tradução. O cliente só recebe o
   `SceneView` (`lib/scene.ts`): o lugar, o texto da cena e o primeiro nome —
-  que o cabeçalho e o avatar só mostram depois que a pessoa o disse no chat.
+  que o cabeçalho e o avatar só mostram depois que a pessoa o disse no chat (ou
+  de cara, quando a cena de um contexto o diz: alguém que você já conhece).
 - **O turno** → `POST /api/chat` (`advanceConversationStream`): grava sua
   mensagem, transmite a resposta da pessoa em NDJSON (`userMessage` →
   `partial`… → `reviewing` → `done`; ver `lib/ai/chat-stream.ts`), escreve a
@@ -683,7 +731,7 @@ scripts/
 
 > **Após atualizar:** aplique a migração nova no Neon uma vez, **antes** de
 > publicar o código — `mise run db:apply` (ou `mise run db:push`). A última é
-> `0008` (`sessions.persona`): só adiciona uma coluna, sem perda de dados. As
+> `0009` (`conversation_contexts`): só cria uma tabela nova, sem perda de dados. As
 > colunas e tabelas que ficaram sem uso (`topic`, `custom_topic`,
 > `topic_context`, `recent_error_score`, `level_drift`,
 > `turns_since_assessment`, `error_patterns`, `detected_patterns`) seguem

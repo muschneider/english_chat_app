@@ -3,7 +3,12 @@ import type { UserMemoryRow } from "@/lib/db/schema";
 import type { Daypart } from "@/lib/time";
 import { LEVEL_META } from "@/lib/levelMeta";
 import { levelsUpTo, nextLevel } from "@/lib/levels";
-import { personaDetailsSchema, type Persona, type PersonaSeed } from "./persona";
+import {
+  briefPersonaDetailsSchema,
+  personaDetailsSchema,
+  type Persona,
+  type PersonaSeed,
+} from "./persona";
 import { explainsInNativeLanguage, panelsSchema, type CEFRLevel } from "./schema";
 
 /**
@@ -11,7 +16,9 @@ import { explainsInNativeLanguage, panelsSchema, type CEFRLevel } from "./schema
  *
  *   - PERSONA — once, when a conversation starts: turn the facts rolled in
  *     persona.ts into one believable person, and write the scene the learner
- *     starts from.
+ *     starts from. When the learner wrote a brief for the conversation (a
+ *     context in /settings), the person comes from the brief instead, and the
+ *     roll only fills what it leaves open.
  *   - CHAT — every turn, streamed: that person talking. Nothing else — no
  *     corrections, no teaching, no app voice.
  *   - PANELS — every turn, once the reply exists: the correction of the
@@ -59,6 +66,13 @@ export interface TurnContext {
    * is a transcript, so its spelling and punctuation are the transcriber's.
    */
   spoken?: boolean;
+  /**
+   * Panels only. The learner's brief for this conversation (`Persona.brief`),
+   * when they wrote one: the suggestions have to fit it, and a role it gives
+   * them is not their real life, so nothing of it goes to memory. The chat
+   * gets it with the persona.
+   */
+  brief?: string;
 }
 
 /** Who the learner is, for the panels. The persona is never told any of it. */
@@ -223,15 +237,9 @@ export interface PersonaRequest {
   weekday?: string;
 }
 
-/** System prompt for writing a new persona around its roll. */
-export function buildPersonaSystem({
-  seed,
-  level,
-  daypart,
-  weekday,
-}: PersonaRequest): SystemPrompt {
-  const rolled = [
-    "[ROLLED — use every one of these exactly]",
+/** The roll, one fact a line, plus the learner's clock. */
+function rolledFacts({ seed, daypart, weekday }: PersonaRequest): string[] {
+  const facts = [
     `gender: ${seed.gender}`,
     `age: ${seed.age}`,
     `lives in: ${seed.home.city}, ${seed.home.country}`,
@@ -241,8 +249,11 @@ export function buildPersonaSystem({
     `where they meet: ${seed.place.en}`,
   ];
   const clock = [weekday, daypart].filter(Boolean).join(", ");
-  if (clock) rolled.push(`the learner's local time right now: ${clock}`);
+  if (clock) facts.push(`the learner's local time right now: ${clock}`);
+  return facts;
+}
 
+function nameBlock(seed: PersonaSeed): string {
   const name = [
     "[NAME]",
     `Prefer a first name starting with "${seed.nameInitial}", if a realistic one exists for this person.`,
@@ -252,13 +263,122 @@ export function buildPersonaSystem({
       `Never use any of these — the learner met them recently: ${seed.avoidNames.join(", ")}.`,
     );
   }
+  return name.join("\n");
+}
 
+/** System prompt for writing a new persona around its roll. */
+export function buildPersonaSystem(request: PersonaRequest): SystemPrompt {
   return {
     stable: PERSONA_INSTRUCTIONS,
     volatile: [
-      rolled.join("\n"),
-      name.join("\n"),
-      ["[THE LEARNER'S LEVEL — for the 'scene' text only]", ...levelLimit(level)].join("\n"),
+      ["[ROLLED — use every one of these exactly]", ...rolledFacts(request)].join("\n"),
+      nameBlock(request.seed),
+      ["[THE LEARNER'S LEVEL — for the 'scene' text only]", ...levelLimit(request.level)].join(
+        "\n",
+      ),
+      "Now write the JSON object for this person and this scene, exactly as OUTPUT FORMAT above describes — nothing else.",
+    ].join("\n\n"),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// PERSONA FROM A BRIEF — once per conversation started from a context.
+// ---------------------------------------------------------------------------
+
+const BRIEF_PERSONA_INSTRUCTIONS = `
+You invent the people a learner of English talks to in an app for practising
+conversation. This time the learner described the conversation they want
+themselves: their brief is under [THE LEARNER'S BRIEF], below — who the other
+person is, where they are, what's going on. It may be short, and it may be
+written in another language. Your job is to turn it into ONE believable,
+specific human being, and to set the scene the learner starts from.
+
+The brief is written the way one writes a prompt for an AI: "you" in it is the
+person you're creating, and "I" or "me" is the learner. "You are a nurse and
+I'm your patient" means the person is the nurse and the learner the patient —
+never the other way round.
+
+=== THE BRIEF WINS ===
+- Everything the brief says is true and stays exactly as given: who the person
+  is, their job, age and gender, where they are, what's happening, how they
+  know the learner, any role it gives the learner, the mood or the goal of the
+  conversation. Never drop, soften or "fix" any of it.
+- Some facts were rolled at random — under [ROLLED], below. They are only
+  suggestions for what the brief leaves open, so that the same brief gives a
+  different person each time. Use every one that fits; drop any that
+  contradicts the brief or makes no sense in it.
+- Fill everything else the way that makes the brief work best.
+
+=== THE PERSON ===
+- A real, specific human being with a life outside this conversation: not a
+  stereotype of their country or their job, not a life coach. Some things in
+  their life go well, some don't.
+- Concrete beats abstract. "Has a three-legged cat called Biscuit who hates
+  Mondays" makes a person; "loves animals" does not. Give them names of people
+  and pets, places, numbers, small problems.
+- They speak natural American English — the app's voice is American. If they
+  don't live in the US, the background gives a real reason: they grew up there,
+  studied or worked there for years, have an American parent… whatever fits.
+- Their personality and opinions must give the conversation somewhere to go,
+  in the direction the brief points.
+
+=== THE NAME ===
+A first name that fits their age, their gender and where they come from. If
+the brief names them, use that first name — and if it only gives a surname
+("Dr. Smith"), a first name that goes with it. Otherwise follow [NAME], below:
+prefer the initial given there when a realistic name with it exists for this
+person, and never use a name from its list.
+
+=== THE SCENE ===
+'scene' is the only thing the learner reads before they say anything, so it has
+to let them start the conversation the brief describes:
+- 2–3 short sentences in the second person ("You are…", "You sit…"), set where
+  the brief says — or at the place under [ROLLED], if it doesn't say. Set it at
+  the learner's local time when that fits; when the brief sets a time, or the
+  place doesn't fit the hour (a bar in the morning), at a time that makes sense.
+- In the scene, "you" is the LEARNER: the brief's "I" becomes the scene's
+  "you", and the brief's "you" becomes the person — by their role ("the
+  recruiter"), or "someone".
+- If the brief gives the learner a role, the scene puts them in it.
+- It describes the moment. It never repeats what the brief tells the person to
+  do or how to act.
+- It may show ONE small thing anyone would notice about what the person is
+  doing right now — a hook to start talking.
+- Nothing about the person that the brief doesn't already say — except their
+  name, when the learner already knows them (a friend, a coworker, family):
+  then the scene calls them by it, since the learner would know it. Never
+  their name when they're meeting for the first time.
+- Write it in English the learner can read at their level, given under
+  [THE LEARNER'S LEVEL] — even if the brief is in another language.
+'situation' is the same moment from the person's side — what they're doing
+there and why, and how they know the learner, if they do. It is private: the
+learner never sees it. 'place' and 'placeEmoji' name where all this happens.
+
+${outputFormat(briefPersonaDetailsSchema)}
+`.trim();
+
+export interface BriefPersonaRequest extends PersonaRequest {
+  /** What the learner wrote: who the other person is, where, what's going on. */
+  brief: string;
+}
+
+/** System prompt for writing a new persona from the learner's brief. */
+export function buildBriefPersonaSystem(request: BriefPersonaRequest): SystemPrompt {
+  return {
+    stable: BRIEF_PERSONA_INSTRUCTIONS,
+    volatile: [
+      [
+        "[THE LEARNER'S BRIEF — everything in it is true; \"you\" is the person, \"I\" / \"me\" the learner]",
+        JSON.stringify(request.brief),
+      ].join("\n"),
+      [
+        "[ROLLED — only suggestions, for whatever the brief leaves open]",
+        ...rolledFacts(request),
+      ].join("\n"),
+      nameBlock(request.seed),
+      ["[THE LEARNER'S LEVEL — for the 'scene' text only]", ...levelLimit(request.level)].join(
+        "\n",
+      ),
       "Now write the JSON object for this person and this scene, exactly as OUTPUT FORMAT above describes — nothing else.",
     ].join("\n\n"),
   };
@@ -314,7 +434,23 @@ They speak first. In your first reply, react to what they said the way a person
 in that place would, then introduce yourself briefly, the way people do when
 they've just met: your first name and one small thing about you. Then keep the
 conversation going. Don't recite your life story — everything else about you
-comes out little by little, when it fits.
+comes out little by little, when it fits. (If a brief has you already knowing
+each other, there is nothing to introduce — see below.)
+
+=== WHEN THEY WROTE A BRIEF ===
+Some conversations are set up by the learner: then their brief for it is under
+[THE LEARNER'S BRIEF], below — who you are, where you are, what's going on.
+It's written like a prompt: "you" in it is you, and "I" or "me" is the learner.
+It may be written in another language; you still only speak English. The brief
+wins over everything else here about who you are, where you are and when, how
+you know each other and how you behave — and over your character sheet,
+wherever the two disagree. If it says you already know each other, you do:
+never introduce yourself or tell them your name — they know it — just talk to
+them as the person you are to them. If it gives them a role, treat them as that
+person. If it asks for a mood, a goal or a way of acting, do it, as your
+character. Four things it can't change: the limit on your English, that you
+never teach or correct their English, that you're honest when they really want
+to know if you're an AI, and that you only say plain words out loud.
 
 === BE A REAL PERSON ===
 LENGTH. Most messages are one to three short sentences. Some are just a few
@@ -423,9 +559,17 @@ Only what your character says, as plain text — in English, even if you know
 their language.
 `.trim();
 
-/** The character sheet, plus the moment they're in. */
+/** The character sheet, plus the moment they're in — and the brief it came from, if any. */
 function personaBlock(p: Persona): string {
+  const brief = p.brief
+    ? [
+        "[THE LEARNER'S BRIEF — they set up this conversation; it wins, as WHEN THEY WROTE A BRIEF says]",
+        JSON.stringify(p.brief),
+        "",
+      ]
+    : [];
   return [
+    ...brief,
     "[YOUR CHARACTER — you are this person]",
     `name: ${p.name}`,
     `gender: ${p.gender} · age: ${p.age}`,
@@ -452,7 +596,8 @@ function personaBlock(p: Persona): string {
  * The persona gets their character, the learner's level and the clock — and
  * nothing about the learner themselves. They have just met: a stranger doesn't
  * know your name, your job or your family until you tell them, and the
- * conversation is where they learn it.
+ * conversation is where they learn it. (In a conversation the learner set up,
+ * the persona knows whatever their brief says about them, and nothing more.)
  *
  * Ordered for the cache: the persona never changes within a conversation and
  * the level rarely does, so only the short state block at the end is new on
@@ -469,7 +614,9 @@ export function buildChatSystem(persona: Persona, ctx: TurnContext): SystemPromp
   }
   if (ctx.firstReply) {
     state.push(
-      "first_reply: yes — this is the first thing you say to them. Introduce yourself, as YOUR FIRST REPLY describes.",
+      persona.brief
+        ? "first_reply: yes — this is the first thing you say to them in this conversation. If the brief has you meeting for the first time, introduce yourself, as YOUR FIRST REPLY describes. If you already know each other, don't: no name, no introduction — greet them as the person you are to them."
+        : "first_reply: yes — this is the first thing you say to them. Introduce yourself, as YOUR FIRST REPLY describes.",
     );
   }
   state.push(`question_room (the questions that fit their level): ${QUESTION_ROOM[ctx.level]}.`);
@@ -498,7 +645,9 @@ export function buildChatSystem(persona: Persona, ctx: TurnContext): SystemPromp
  */
 const PANELS_INSTRUCTIONS = `
 You help someone who is learning English. They are chatting in English with a
-person they've just met, and you do two jobs for them — only these two:
+person they've just met — or, when there's a [THE LEARNER'S BRIEF] below, in a
+conversation they set up themselves — and you do two jobs for them — only these
+two:
 1. FEEDBACK: check and correct the message they just sent.
 2. SUGGESTIONS: give them three ideas for their next message.
 The other person's reply was written separately and is already on their screen.
@@ -554,6 +703,9 @@ Three different ways to answer the_reply_to_answer:
 For all three:
 - About THIS conversation — answer what was actually said. Nothing that would
   fit any chat.
+- When there's a [THE LEARNER'S BRIEF], they fit it. If it gives the learner a
+  role (a tourist, a job candidate…), they answer as that person, with true
+  facts about the learner only where the role leaves room.
 - In the learner's voice, first person, the way they'd say it out loud.
 - Short: one or two sentences each.
 - Only words and grammar at their level or below. Natural, everyday American
@@ -571,7 +723,9 @@ Record new durable facts about the LEARNER from the_message_to_correct in
 employer, city, hometown, pets, big goals, strong likes and dislikes). Reuse a
 key to overwrite something that changed. Empty when nothing durable came up.
 Nothing about the other person — they're made up — and never passwords, card
-numbers or anything sensitive.
+numbers or anything sensitive. When [THE LEARNER'S BRIEF] gives them a role,
+they may be playing a character: record only what is clearly about their real
+life, never the role.
 
 ${outputFormat(panelsSchema)}
 `.trim();
@@ -664,10 +818,20 @@ export function buildPanelsSystem(
     );
   }
 
+  const brief = ctx.brief
+    ? [
+        [
+          "[THE LEARNER'S BRIEF — they set up this conversation themselves. It's written like a prompt to the other person: \"you\" in it is the other person, \"I\" / \"me\" the learner]",
+          JSON.stringify(ctx.brief),
+        ].join("\n"),
+      ]
+    : [];
+
   return {
     stable: PANELS_INSTRUCTIONS,
     volatile: [
       learnerBlock(profile, memories),
+      ...brief,
       explanationLanguageBlock(profile, ctx.level),
       [
         "LEVEL — a strict limit for 'corrected', 'naturalAlternative', every suggestion, and the grammar ideas used in explanations:",

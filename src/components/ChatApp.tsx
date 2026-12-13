@@ -6,6 +6,7 @@ import type { CEFRLevel } from "@/lib/ai/schema";
 import type { ClientMessage, ClientSession } from "@/lib/services/conversation";
 import { mentionsName, type SceneView } from "@/lib/scene";
 import type { AppUser } from "@/lib/auth/types";
+import type { ContextOption } from "@/lib/contexts";
 import { logoutAction } from "@/lib/auth/actions";
 import { currentDaypart, currentWeekday } from "@/lib/time";
 import { readChatStream } from "@/lib/ai/chat-stream";
@@ -17,8 +18,12 @@ import { ChatInput } from "./ChatInput";
 import { LevelBadge } from "./LevelBadge";
 import { ThemeToggle } from "./ThemeToggle";
 import { SceneCard } from "./SceneCard";
+import { NewConversationMenu } from "./NewConversationMenu";
 
 const STORAGE_KEY = "english-tutor-session-id";
+
+/** `requestNewSession` asked for a context that no longer exists. */
+const CONTEXT_NOT_FOUND = "context-not-found";
 
 interface SessionPayload {
   session: ClientSession;
@@ -32,7 +37,14 @@ interface SessionPayload {
  */
 type Phase = "idle" | "transcribing" | "waiting" | "streaming" | "reviewing";
 
-export function ChatApp({ user }: { user: AppUser }) {
+export function ChatApp({
+  user,
+  contexts,
+}: {
+  user: AppUser;
+  /** The conversations the learner set up in settings, for "+ Nova". */
+  contexts: ContextOption[];
+}) {
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [scene, setScene] = useState<SceneView | null>(null);
   const [messages, setMessages] = useState<ClientMessage[]>([]);
@@ -68,12 +80,14 @@ export function ChatApp({ user }: { user: AppUser }) {
     setMessages(data.messages);
   }, []);
 
-  const requestNewSession = useCallback(async (): Promise<SessionPayload> => {
+  /** A new conversation: from one of the learner's contexts, or Random without one. */
+  const requestNewSession = useCallback(async (contextId?: string): Promise<SessionPayload> => {
     const res = await fetch("/api/session", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ daypart: currentDaypart(), weekday: currentWeekday() }),
+      body: JSON.stringify({ daypart: currentDaypart(), weekday: currentWeekday(), contextId }),
     });
+    if (contextId && res.status === 404) throw new Error(CONTEXT_NOT_FOUND);
     if (!res.ok) throw new Error("failed to create session");
     return res.json();
   }, []);
@@ -118,15 +132,19 @@ export function ChatApp({ user }: { user: AppUser }) {
 
   // The current conversation stays on screen until the new one is ready, so a
   // failure leaves the learner where they were instead of on an empty page.
-  const handleNewConversation = async () => {
+  const handleNewConversation = async (contextId: string | null) => {
     if (sending || loading) return;
     personaVoice.stop();
     setError(null);
     setCreating(true);
     try {
-      openSession(await requestNewSession());
-    } catch {
-      setError("Could not start a new conversation. Please try again.");
+      openSession(await requestNewSession(contextId ?? undefined));
+    } catch (failure) {
+      setError(
+        failure instanceof Error && failure.message === CONTEXT_NOT_FOUND
+          ? "Esse contexto não existe mais. Atualize a página para ver os seus contextos."
+          : "Could not start a new conversation. Please try again.",
+      );
     } finally {
       setCreating(false);
     }
@@ -298,10 +316,13 @@ export function ChatApp({ user }: { user: AppUser }) {
     if (said) spoken.add(said.id);
   });
 
-  // The person's name stays hidden until they say it themselves.
+  // The person's name stays hidden until they say it themselves — unless the
+  // scene already says it, which only a context's can: there, the learner may
+  // already know them.
   const introduced =
     scene !== null &&
-    messages.some((m) => m.role === "teacher" && mentionsName(m.content, scene.personaName));
+    (mentionsName(scene.text, scene.personaName) ||
+      messages.some((m) => m.role === "teacher" && mentionsName(m.content, scene.personaName)));
   const personaName = introduced && scene ? scene.personaName : null;
   const avatar = personaName ? personaName.charAt(0).toUpperCase() : "?";
   const latestReplyId = [...messages].reverse().find((m) => m.role === "teacher")?.id;
@@ -309,8 +330,8 @@ export function ChatApp({ user }: { user: AppUser }) {
 
   return (
     <div className="mx-auto flex h-[100dvh] max-w-3xl flex-col">
-      {/* Header */}
-      <header className="flex items-center justify-between gap-3 border-b border-slate-200 bg-white/70 px-4 py-3 backdrop-blur dark:border-slate-800 dark:bg-slate-900/60">
+      {/* Header — above the chat, so the "+ Nova" menu opens over it. */}
+      <header className="relative z-20 flex items-center justify-between gap-3 border-b border-slate-200 bg-white/70 px-4 py-3 backdrop-blur dark:border-slate-800 dark:bg-slate-900/60">
         <div className="flex min-w-0 items-center gap-3">
           <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-brand-500 to-brand-700 text-lg text-white shadow-sm">
             {scene?.place.emoji ?? "🗣️"}
@@ -362,15 +383,11 @@ export function ChatApp({ user }: { user: AppUser }) {
             </Link>
           )}
 
-          <button
-            type="button"
-            onClick={handleNewConversation}
+          <NewConversationMenu
+            contexts={contexts}
             disabled={sending || loading}
-            title="Nova conversa — outra pessoa, outra situação"
-            className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-600 transition hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
-          >
-            + Nova
-          </button>
+            onStart={handleNewConversation}
+          />
 
           <div
             className="hidden h-9 w-9 shrink-0 place-items-center rounded-full bg-brand-100 text-sm font-bold text-brand-700 sm:grid dark:bg-brand-900/50 dark:text-brand-200"

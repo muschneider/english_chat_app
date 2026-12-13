@@ -6,9 +6,14 @@ import { and, eq, ne } from "drizzle-orm";
 import { createHash } from "node:crypto";
 import { cookies, headers } from "next/headers";
 import { db } from "@/lib/db";
-import { users, userMemories, authSessions } from "@/lib/db/schema";
-import type { Theme } from "@/lib/db/schema";
+import { users, userMemories, authSessions, conversationContexts } from "@/lib/db/schema";
+import type { ConversationContextRow, Theme } from "@/lib/db/schema";
 import type { CEFRLevel } from "@/lib/ai/schema";
+import {
+  CONTEXT_LIMITS,
+  type ContextActionResult,
+  type ConversationContextView,
+} from "@/lib/contexts";
 import { hashPassword, verifyPassword } from "./password";
 import {
   createUserSession,
@@ -18,12 +23,15 @@ import {
 } from "./session";
 import {
   changePasswordSchema,
+  contextIdSchema,
+  conversationContextSchema,
   englishLevelSchema,
   forgotPasswordSchema,
   loginSchema,
   nativeLanguageSchema,
   registerSchema,
   resetPasswordSchema,
+  type ConversationContextInput,
 } from "./validation";
 import { setThemeCookie } from "@/lib/theme";
 import {
@@ -229,6 +237,92 @@ export async function forgetMemoryAction(formData: FormData): Promise<void> {
     .delete(userMemories)
     .where(and(eq(userMemories.id, id), eq(userMemories.userId, user.id)));
   revalidatePath("/settings");
+}
+
+const SESSION_EXPIRED = "Sua sessão expirou. Entre novamente.";
+const CONTEXT_GONE = "Esse contexto não existe mais. Atualize a página.";
+
+function toContextView(row: ConversationContextRow): ConversationContextView {
+  return { id: row.id, name: row.name, prompt: row.prompt };
+}
+
+/** The settings page edits contexts, and the chat's "+ Nova" menu lists them. */
+function revalidateContexts() {
+  revalidatePath("/settings");
+  revalidatePath("/app");
+}
+
+/**
+ * Save a new conversation context: the learner's own description of a
+ * conversation (lib/contexts.ts), offered by "+ Nova" next to Random.
+ */
+export async function createConversationContextAction(
+  input: ConversationContextInput,
+): Promise<ContextActionResult> {
+  const user = await getCurrentUser();
+  if (!user) return { ok: false, error: SESSION_EXPIRED };
+
+  const parsed = conversationContextSchema.safeParse(input);
+  if (!parsed.success) {
+    return { ok: false, error: parsed.error.issues[0]?.message ?? "Dados inválidos." };
+  }
+
+  const existing = await db.$count(
+    conversationContexts,
+    eq(conversationContexts.userId, user.id),
+  );
+  if (existing >= CONTEXT_LIMITS.perUser) {
+    return {
+      ok: false,
+      error: `Você pode ter até ${CONTEXT_LIMITS.perUser} contextos. Apague um para criar outro.`,
+    };
+  }
+
+  const [row] = await db
+    .insert(conversationContexts)
+    .values({ userId: user.id, ...parsed.data })
+    .returning();
+  revalidateContexts();
+  return { ok: true, context: toContextView(row) };
+}
+
+/**
+ * Change one of the learner's contexts. Conversations already started from it
+ * keep the version they started with (their persona holds a copy).
+ */
+export async function updateConversationContextAction(
+  id: string,
+  input: ConversationContextInput,
+): Promise<ContextActionResult> {
+  const user = await getCurrentUser();
+  if (!user) return { ok: false, error: SESSION_EXPIRED };
+  if (!contextIdSchema.safeParse(id).success) return { ok: false, error: CONTEXT_GONE };
+
+  const parsed = conversationContextSchema.safeParse(input);
+  if (!parsed.success) {
+    return { ok: false, error: parsed.error.issues[0]?.message ?? "Dados inválidos." };
+  }
+
+  const [row] = await db
+    .update(conversationContexts)
+    .set({ ...parsed.data, updatedAt: new Date() })
+    .where(and(eq(conversationContexts.id, id), eq(conversationContexts.userId, user.id)))
+    .returning();
+  if (!row) return { ok: false, error: CONTEXT_GONE };
+  revalidateContexts();
+  return { ok: true, context: toContextView(row) };
+}
+
+/** Delete one of the learner's contexts. Conversations started from it carry on. */
+export async function deleteConversationContextAction(id: string): Promise<{ ok: boolean }> {
+  const user = await getCurrentUser();
+  if (!user || !contextIdSchema.safeParse(id).success) return { ok: false };
+
+  await db
+    .delete(conversationContexts)
+    .where(and(eq(conversationContexts.id, id), eq(conversationContexts.userId, user.id)));
+  revalidateContexts();
+  return { ok: true };
 }
 
 /**

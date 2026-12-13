@@ -1,8 +1,8 @@
 import Link from "next/link";
-import { desc, eq } from "drizzle-orm";
+import { asc, desc, eq } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { userMemories } from "@/lib/db/schema";
-import type { MemoryCategory, UserMemoryRow } from "@/lib/db/schema";
+import { conversationContexts, userMemories } from "@/lib/db/schema";
+import type { MemoryCategory } from "@/lib/db/schema";
 import { requireUser } from "@/lib/auth/session";
 import {
   forgetMemoryAction,
@@ -11,6 +11,7 @@ import {
 } from "@/lib/auth/actions";
 import { LevelSettingsForm } from "@/components/LevelSettingsForm";
 import { LanguageSettingsForm } from "@/components/LanguageSettingsForm";
+import { ConversationContextsSettings } from "@/components/ConversationContextsSettings";
 import { ChangePasswordForm } from "@/components/auth/ChangePasswordForm";
 
 export const dynamic = "force-dynamic";
@@ -28,11 +29,22 @@ const CATEGORY_LABEL: Record<MemoryCategory, string> = {
 
 export default async function SettingsPage() {
   const user = await requireUser();
-  const memories: UserMemoryRow[] = await db
-    .select()
-    .from(userMemories)
-    .where(eq(userMemories.userId, user.id))
-    .orderBy(desc(userMemories.updatedAt));
+  const [memories, contexts] = await db.batch([
+    db
+      .select()
+      .from(userMemories)
+      .where(eq(userMemories.userId, user.id))
+      .orderBy(desc(userMemories.updatedAt)),
+    db
+      .select({
+        id: conversationContexts.id,
+        name: conversationContexts.name,
+        prompt: conversationContexts.prompt,
+      })
+      .from(conversationContexts)
+      .where(eq(conversationContexts.userId, user.id))
+      .orderBy(asc(conversationContexts.createdAt)),
+  ]);
 
   return (
     <main className="mx-auto min-h-[100dvh] max-w-2xl px-4 py-8">
@@ -77,6 +89,17 @@ export default async function SettingsPage() {
           Língua nativa
         </h2>
         <LanguageSettingsForm initialLanguage={user.nativeLanguage} />
+      </section>
+
+      {/* Conversations the learner sets up themselves ("+ Nova" links here) */}
+      <section
+        id="contextos"
+        className="mb-8 scroll-mt-6 rounded-2xl border border-slate-200 bg-white/80 p-6 shadow-sm backdrop-blur dark:border-slate-800 dark:bg-slate-900/70"
+      >
+        <h2 className="text-sm font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+          Contextos de conversa
+        </h2>
+        <ConversationContextsSettings initialContexts={contexts} />
       </section>
 
       {/* Security */}
