@@ -122,6 +122,13 @@ export type PersonaDetails = z.infer<typeof personaDetailsSchema>;
 export interface Persona {
   name: string;
   gender: Gender;
+  /**
+   * The ElevenLabs voice they speak with (lib/ai/voice.ts): drawn at random
+   * from their gender's when the conversation starts (`rollVoice`), and kept to
+   * the end. Absent on people from before voices were drawn, who keep the one
+   * they always had (`voiceFor`).
+   */
+  voice?: string;
   age: number;
   city: string;
   country: string;
@@ -395,7 +402,9 @@ export function buildBriefPersona(
   brief: PersonaBrief,
 ): Persona {
   return {
-    name: firstName(details.name) || fallbackPersonaDetails(seed).name,
+    // A spare name of THEIR gender: the brief may have changed the rolled one,
+    // and the name has to go with the voice.
+    name: firstName(details.name) || fallbackPersonaDetails({ ...seed, gender: details.gender }).name,
     gender: details.gender,
     age: Number.isFinite(details.age) && details.age > 0 ? Math.round(details.age) : seed.age,
     city: details.city.trim() || seed.home.city,
@@ -426,6 +435,7 @@ export function buildBriefPersona(
 export function toSceneView(persona: Persona): SceneView {
   return {
     personaName: persona.name,
+    gender: persona.gender,
     place: { emoji: persona.place.emoji, label: persona.place.label },
     text: persona.scene,
   };

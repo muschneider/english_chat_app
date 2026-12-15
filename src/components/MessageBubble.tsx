@@ -1,13 +1,23 @@
 "use client";
 
+import { memo } from "react";
 import type { ClientMessage } from "@/lib/services/conversation";
+import type { SceneView } from "@/lib/scene";
 import { personaVoice, usePersonaVoice } from "@/lib/voice/player";
 import { FeedbackCard } from "./FeedbackCard";
 import { SuggestionsCard } from "./SuggestionsCard";
 import { TranslatableText } from "./TranslatableText";
 
 /** The persona's own voice saying this line (the same one that answers out loud). */
-function SpeakButton({ messageId, text }: { messageId: string; text: string }) {
+function SpeakButton({
+  messageId,
+  text,
+  gender,
+}: {
+  messageId: string;
+  text: string;
+  gender?: SceneView["gender"];
+}) {
   const voice = usePersonaVoice();
   const loading = voice.loadingId === messageId;
   const speaking = voice.speakingId === messageId;
@@ -19,7 +29,7 @@ function SpeakButton({ messageId, text }: { messageId: string; text: string }) {
     }
     // The click is what allows the audio to play.
     personaVoice.unlock();
-    void personaVoice.play(messageId, text);
+    void personaVoice.play(messageId, text, gender);
   };
 
   return (
@@ -61,13 +71,17 @@ function SpeakButton({ messageId, text }: { messageId: string; text: string }) {
  * One message. A reply from the persona comes with its panels: the correction
  * of the learner's message above it — it's about what came just before — and
  * the ideas for answering it below.
+ *
+ * Memoized: while a reply streams in, the chat re-renders every frame, and
+ * only the bubble that is growing has anything new to draw.
  */
-export function MessageBubble({
+export const MessageBubble = memo(function MessageBubble({
   message,
   avatar,
   personaName,
   nativeLanguage,
   spoken = false,
+  gender,
 }: {
   message: ClientMessage;
   /** The persona's initial once they've said their name, "?" before. */
@@ -77,6 +91,8 @@ export function MessageBubble({
   nativeLanguage: string;
   /** A learner message they said into the microphone: its text is a transcript. */
   spoken?: boolean;
+  /** The persona's, for the browser's voice if theirs can't be had. Never shown. */
+  gender?: SceneView["gender"];
 }) {
   if (message.role === "user") {
     return (
@@ -143,7 +159,7 @@ export function MessageBubble({
                 />
               </div>
               <div className="mt-1">
-                <SpeakButton messageId={message.id} text={message.content} />
+                <SpeakButton messageId={message.id} text={message.content} gender={gender} />
               </div>
             </>
           )}
@@ -155,4 +171,4 @@ export function MessageBubble({
       </div>
     </div>
   );
-}
+});

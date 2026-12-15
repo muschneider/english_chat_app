@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { setThemeAction } from "@/lib/auth/actions";
 import type { Theme } from "@/lib/db/schema";
+import { writeThemeCookie } from "@/lib/theme-cookie";
 
 export function ThemeToggle({ initial }: { initial: Theme }) {
   const [theme, setTheme] = useState<Theme>(initial);
@@ -13,7 +14,11 @@ export function ThemeToggle({ initial }: { initial: Theme }) {
     setTheme(next);
     // Apply instantly (outside React) so there is no flash or re-render churn.
     document.documentElement.classList.toggle("dark", next === "dark");
-    // Persist to cookie + DB; fire-and-forget.
+    // The cookie the next pages render with is set here, not by the action:
+    // a cookie set by a server action makes Next.js render the whole page
+    // again on the server — in the chat, its whole transcript — for nothing.
+    writeThemeCookie(next);
+    // Persist to the account (the DB); fire-and-forget.
     void setThemeAction(next);
   };
 

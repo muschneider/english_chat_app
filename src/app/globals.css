@@ -133,10 +133,24 @@ body {
   animation: rec-pulse 1.4s infinite;
 }
 
+/*
+ * A link whose page is on its way (LinkPending): it pulses — only after a
+ * moment, so that the usual quick navigation shows nothing at all.
+ */
+@keyframes link-pending {
+  50% {
+    opacity: 0.3;
+  }
+}
+.link-pending {
+  animation: link-pending 1s ease-in-out 150ms infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-bubble-in,
   .typing-dot,
-  .animate-rec {
+  .animate-rec,
+  .link-pending {
     animation: none;
   }
 }

@@ -4,6 +4,7 @@ import { db } from "@/lib/db";
 import { users } from "@/lib/db/schema";
 import type { UserRow, UserStatus } from "@/lib/db/schema";
 import { requireAdmin } from "@/lib/auth/session";
+import { LinkPending } from "@/components/LinkPending";
 import {
   approveUserAction,
   logoutAction,
@@ -90,7 +91,7 @@ export default async function AdminPage() {
             href="/app"
             className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm font-semibold text-slate-600 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
           >
-            ← Voltar às conversas
+            <LinkPending>← Voltar às conversas</LinkPending>
           </Link>
           <form action={logoutAction}>
             <button

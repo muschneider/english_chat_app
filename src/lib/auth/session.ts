@@ -1,7 +1,7 @@
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { createHash, randomBytes } from "node:crypto";
-import { and, eq, gt } from "drizzle-orm";
+import { and, eq, gt, type SQLWrapper } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { users, authSessions } from "@/lib/db/schema";
 import type { UserRow } from "@/lib/db/schema";
@@ -44,40 +44,77 @@ export async function destroyCurrentSession(): Promise<void> {
   }
 }
 
-/** Resolve the currently logged-in user from the session cookie, or null. */
-export async function getCurrentUser(): Promise<UserRow | null> {
+/** The hash of the session cookie this request carries, as stored — null without one. */
+export async function getSessionTokenHash(): Promise<string | null> {
   const jar = await cookies();
   const token = jar.get(SESSION_COOKIE)?.value;
-  if (!token) return null;
+  return token ? hashToken(token) : null;
+}
 
-  const rows = await db
+/**
+ * The lookup behind `getCurrentUser`, as a query of its own.
+ *
+ * Neon's HTTP driver pays a round-trip to the database for every `await`. A
+ * request that needs the user AND data of theirs sends this in one
+ * `db.batch()` with its own queries — each scoped with `sessionUserId` —
+ * instead of waiting for the user before asking for anything else.
+ */
+export function currentUserQuery(tokenHash: string) {
+  return db
     .select({ user: users })
     .from(authSessions)
     .innerJoin(users, eq(users.id, authSessions.userId))
-    .where(
-      and(
-        eq(authSessions.tokenHash, hashToken(token)),
-        gt(authSessions.expiresAt, new Date()),
-      ),
-    )
+    .where(and(eq(authSessions.tokenHash, tokenHash), gt(authSessions.expiresAt, new Date())))
     .limit(1);
+}
 
-  return rows[0]?.user ?? null;
+/**
+ * The id of the user `tokenHash` logs in, as a subquery, for the queries
+ * batched with `currentUserQuery`. It is NULL — and matches no row — when the
+ * token logs no one in, so those queries never return anyone else's data,
+ * even before the user has been checked.
+ */
+export function sessionUserId(tokenHash: string): SQLWrapper {
+  return db
+    .select({ id: authSessions.userId })
+    .from(authSessions)
+    .where(and(eq(authSessions.tokenHash, tokenHash), gt(authSessions.expiresAt, new Date())));
+}
+
+/** May `user` use the conversations? Approved learners, and the admin. */
+export function canUseApp(user: UserRow): boolean {
+  return user.role === "admin" || user.status === "approved";
+}
+
+/** Resolve the currently logged-in user from the session cookie, or null. */
+export async function getCurrentUser(): Promise<UserRow | null> {
+  const tokenHash = await getSessionTokenHash();
+  if (!tokenHash) return null;
+  const [row] = await currentUserQuery(tokenHash);
+  return row?.user ?? null;
+}
+
+/** `user`, when someone is logged in; otherwise off to /login. */
+export function userOrRedirect(user: UserRow | null | undefined): UserRow {
+  if (!user) redirect("/login");
+  return user;
+}
+
+/** `user`, when logged in AND approved; otherwise off to /login or /pending. */
+export function approvedUserOrRedirect(user: UserRow | null | undefined): UserRow {
+  if (!user) redirect("/login");
+  if (!canUseApp(user)) redirect("/pending");
+  return user;
 }
 
 /** Require a logged-in user in a Server Component/action; redirect otherwise. */
 export async function requireUser(): Promise<UserRow> {
-  const user = await getCurrentUser();
-  if (!user) redirect("/login");
-  return user;
+  return userOrRedirect(await getCurrentUser());
 }
 
 /** Require a logged-in AND approved user; route unapproved users to /pending. */
 export async function requireApprovedUser(): Promise<UserRow> {
-  const user = await getCurrentUser();
-  if (!user) redirect("/login");
-  if (user.role !== "admin" && user.status !== "approved") redirect("/pending");
-  return user;
+  return approvedUserOrRedirect(await getCurrentUser());
 }
 
 /** Require an admin; non-admins are sent to the app, guests to login. */

@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { advanceConversationStream } from "@/lib/services/conversation";
-import { getCurrentUser } from "@/lib/auth/session";
+import { loadTurn, streamTurn } from "@/lib/services/conversation";
+import { canUseApp, getSessionTokenHash } from "@/lib/auth/session";
 import { DAYPARTS, WEEKDAYS } from "@/lib/time";
 
 export const runtime = "nodejs";
@@ -24,15 +24,9 @@ const bodySchema = z.object({
  * NDJSON, then the correction and the suggestions (see lib/ai/chat-stream.ts).
  */
 export async function POST(request: Request) {
-  const user = await getCurrentUser();
-  if (!user) {
+  const tokenHash = await getSessionTokenHash();
+  if (!tokenHash) {
     return NextResponse.json({ error: "Unauthorized." }, { status: 401 });
-  }
-  if (user.role !== "admin" && user.status !== "approved") {
-    return NextResponse.json(
-      { error: "Account not approved." },
-      { status: 403 },
-    );
   }
 
   let parsed: z.infer<typeof bodySchema>;
@@ -46,14 +40,25 @@ export async function POST(request: Request) {
   }
 
   try {
-    const stream = await advanceConversationStream({ ...parsed, userId: user.id });
-    if (!stream) {
+    // Who is asking comes back with the conversation, in one round-trip:
+    // the persona starts answering that much sooner.
+    const { user, inputs } = await loadTurn(parsed.sessionId, tokenHash);
+    if (!user) {
+      return NextResponse.json({ error: "Unauthorized." }, { status: 401 });
+    }
+    if (!canUseApp(user)) {
       return NextResponse.json(
-        { error: "Session not found or empty message." },
+        { error: "Account not approved." },
+        { status: 403 },
+      );
+    }
+    if (!inputs) {
+      return NextResponse.json(
+        { error: "Session not found." },
         { status: 404 },
       );
     }
-    return stream;
+    return streamTurn(inputs, parsed);
   } catch (error) {
     console.error("[api/chat POST]", error);
     return NextResponse.json(

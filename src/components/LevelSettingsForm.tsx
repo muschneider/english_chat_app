@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { CEFR_LEVELS, type CEFRLevel } from "@/lib/ai/schema";
+import { CEFR_LEVELS, type CEFRLevel } from "@/lib/levels";
 import { LEVEL_META } from "@/lib/levelMeta";
 import { updateEnglishLevelAction } from "@/lib/auth/actions";
 

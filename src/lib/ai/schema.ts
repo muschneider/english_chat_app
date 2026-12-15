@@ -1,4 +1,10 @@
 import { z } from "zod";
+import { CEFR_LEVELS, type CEFRLevel } from "@/lib/levels";
+
+// The levels live in lib/levels.ts, where the browser can import them without
+// zod. Re-exported for the server code that reads them next to the schemas.
+export { CEFR_LEVELS, NATIVE_EXPLANATION_LEVELS, explainsInNativeLanguage } from "@/lib/levels";
+export type { CEFRLevel } from "@/lib/levels";
 
 /**
  * "This field may be null — and the model is allowed to just leave it out."
@@ -16,32 +22,7 @@ const maybe = <T extends z.ZodTypeAny>(schema: T) => schema.nullable().default(n
 /** Same idea for list fields: an omitted array means an empty one, not a failure. */
 const maybeList = <T extends z.ZodTypeAny>(item: T) => z.array(item).default([]);
 
-/** CEFR proficiency levels. The learner picks theirs in settings. */
-export const CEFR_LEVELS = ["A1", "A2", "B1", "B2", "C1", "C2"] as const;
 export const cefrLevelSchema = z.enum(CEFR_LEVELS);
-export type CEFRLevel = (typeof CEFR_LEVELS)[number];
-
-/**
- * Levels at which the explanation of a mistake is written in the learner's own
- * language instead of English.
- *
- * A beginner cannot read the explanation of their own mistake in the language
- * they are failing to write — at A1/A2 an English explanation is one more thing
- * to decode, so it gets skipped and the correction teaches nothing. From B1 up
- * they can follow it, and reading the explanation in English is itself practice.
- *
- * This is the single source of truth for that rule: `prompt.ts` uses it to tell
- * the model which language to write in, and the UI uses it to decide whether
- * the "translate" button is still worth showing. The English being TAUGHT
- * (`original`, `corrected`, quoted examples, suggestions) always stays in
- * English regardless of level.
- */
-export const NATIVE_EXPLANATION_LEVELS = ["A1", "A2"] as const satisfies readonly CEFRLevel[];
-
-/** True when explanations for `level` are written in the learner's own language. */
-export function explainsInNativeLanguage(level: CEFRLevel): boolean {
-  return (NATIVE_EXPLANATION_LEVELS as readonly CEFRLevel[]).includes(level);
-}
 
 /** Categories used to file the durable facts remembered about a learner. */
 export const MEMORY_CATEGORIES = [

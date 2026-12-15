@@ -3,6 +3,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import Link from "next/link";
 import type { ContextOption } from "@/lib/contexts";
+import { LinkPending } from "./LinkPending";
 
 /**
  * "+ Nova": Random — a person and a place rolled at random — or one of the
@@ -90,7 +91,7 @@ export function NewConversationMenu({
                 href="/settings#contextos"
                 className="font-semibold text-brand-600 hover:text-brand-700 dark:text-brand-400 dark:hover:text-brand-300"
               >
-                Criar um contexto
+                <LinkPending>Criar um contexto</LinkPending>
               </Link>
             </p>
           ) : (
@@ -108,7 +109,7 @@ export function NewConversationMenu({
                 href="/settings#contextos"
                 className="mt-1 block rounded-xl px-3 py-2 text-xs font-semibold text-brand-600 transition hover:bg-slate-50 dark:text-brand-400 dark:hover:bg-slate-800"
               >
-                Gerenciar contextos
+                <LinkPending>Gerenciar contextos</LinkPending>
               </Link>
             </>
           )}

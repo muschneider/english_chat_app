@@ -12,8 +12,8 @@ import { reportModelCall, reportVoiceCall } from "./usage";
  *     model: it can be told what was just said to the learner, and that their
  *     mistakes must stay in the transcript.
  *   - `speakPersonaLine`  — one of the persona's lines, as audio
- *     (`SPEECH_ROUTE`), in a voice that is always the same for the same person
- *     (`voiceFor`).
+ *     (`SPEECH_ROUTE`), in the voice drawn for them when the conversation
+ *     started (`rollVoice`): one of their gender's, the same to the end.
  *
  * Only what the persona SAYS is spoken. The correction and the suggestions stay
  * on screen, as text.
@@ -388,9 +388,46 @@ const PERSONA_VOICES: Record<Gender, readonly string[]> = {
   ],
 };
 
-/** The persona's voice: picked from who they are, so it never changes. */
-export function voiceFor(persona: Pick<Persona, "name" | "gender" | "age">): string {
+/**
+ * How many of the learner's last people of the same gender a new one never
+ * shares a voice with. With 5–6 voices a gender, 3–4 are left to draw from.
+ */
+const AVOID_RECENT_VOICES = 2;
+
+/**
+ * A new person's voice, drawn at random from their gender's — a woman always
+ * gets a woman's voice, a man a man's — leaving out the ones the learner heard
+ * from their last people of that gender. Drawn once, when the conversation
+ * starts, and stored with the persona (`Persona.voice`).
+ *
+ * `recent` is the learner's previous personas, newest first.
+ */
+export function rollVoice(
+  gender: Gender,
+  recent: readonly Persona[] = [],
+  random: () => number = Math.random,
+): string {
+  const pool = PERSONA_VOICES[gender];
+  const heard = new Set(
+    recent
+      .filter((persona) => persona.gender === gender)
+      .slice(0, AVOID_RECENT_VOICES)
+      .map((persona) => voiceFor(persona)),
+  );
+  const fresh = pool.filter((voice) => !heard.has(voice));
+  const choices = fresh.length > 0 ? fresh : pool;
+  return choices[Math.floor(random() * choices.length)];
+}
+
+/**
+ * The persona's voice, for every line they say: the one drawn for them
+ * (`rollVoice`), as long as it is one of their gender's. People from before
+ * voices were drawn keep the one they always had, picked from their name and
+ * age.
+ */
+export function voiceFor(persona: Pick<Persona, "name" | "gender" | "age" | "voice">): string {
   const pool = PERSONA_VOICES[persona.gender];
+  if (persona.voice && pool.includes(persona.voice)) return persona.voice;
   let hash = 2166136261;
   for (const ch of `${persona.name}|${persona.age}`) hash = Math.imul(hash ^ ch.charCodeAt(0), 16777619);
   return pool[(hash >>> 0) % pool.length];

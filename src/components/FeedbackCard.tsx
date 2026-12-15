@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
-import type { CEFRLevel, Feedback, Mistake } from "@/lib/ai/schema";
-import { explainsInNativeLanguage } from "@/lib/ai/schema";
+import type { Feedback, Mistake } from "@/lib/ai/schema";
+import { explainsInNativeLanguage, type CEFRLevel } from "@/lib/levels";
 import { TranslatableText } from "./TranslatableText";
 
 /**

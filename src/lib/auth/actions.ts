@@ -19,7 +19,9 @@ import {
   createUserSession,
   destroyCurrentSession,
   getCurrentUser,
+  getSessionTokenHash,
   requireAdmin,
+  sessionUserId,
 } from "./session";
 import {
   changePasswordSchema,
@@ -166,17 +168,19 @@ export async function rejectUserAction(formData: FormData): Promise<void> {
   }
 }
 
-/** Persist the user's light/dark preference (cookie + DB). */
+/**
+ * Persist the user's light/dark preference to their account, so it follows
+ * them to other devices — in one statement, scoped to whoever the session
+ * cookie logs in. The browser sets the theme cookie itself (ThemeToggle).
+ */
 export async function setThemeAction(theme: Theme): Promise<void> {
   const normalized: Theme = theme === "dark" ? "dark" : "light";
-  await setThemeCookie(normalized);
-  const user = await getCurrentUser();
-  if (user) {
-    await db
-      .update(users)
-      .set({ theme: normalized, updatedAt: new Date() })
-      .where(eq(users.id, user.id));
-  }
+  const tokenHash = await getSessionTokenHash();
+  if (!tokenHash) return;
+  await db
+    .update(users)
+    .set({ theme: normalized, updatedAt: new Date() })
+    .where(eq(users.id, sessionUserId(tokenHash)));
 }
 
 /**

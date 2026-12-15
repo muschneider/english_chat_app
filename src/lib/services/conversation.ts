@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, isNotNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, isNotNull, sql, type SQLWrapper } from "drizzle-orm";
 import type { ModelMessage } from "ai";
 import { db } from "@/lib/db";
 import {
@@ -8,7 +8,9 @@ import {
   users,
   userMemories,
 } from "@/lib/db/schema";
-import type { MessageRow, SessionRow, UserRow } from "@/lib/db/schema";
+import type { MessageRow, SessionRow, UserMemoryRow, UserRow } from "@/lib/db/schema";
+import { currentUserQuery, sessionUserId } from "@/lib/auth/session";
+import type { ConversationContextView } from "@/lib/contexts";
 import {
   generateBriefPersonaDetails,
   generatePersonaDetails,
@@ -27,6 +29,7 @@ import {
   type Persona,
   type PersonaBrief,
 } from "@/lib/ai/persona";
+import { rollVoice } from "@/lib/ai/voice";
 import type { SceneView } from "@/lib/scene";
 import { getLanguage } from "@/lib/languages";
 import { describeGap, type Daypart, type Weekday } from "@/lib/time";
@@ -94,24 +97,45 @@ function withPersona(
   return session?.persona ? (session as SessionRow & { persona: Persona }) : null;
 }
 
+/** Everything a turn needs from the database. */
+export interface TurnInputs {
+  sessionId: string;
+  user: UserRow;
+  persona: Persona;
+  memories: UserMemoryRow[];
+  profile: LearnerProfile;
+  /** The recent transcript, oldest first. */
+  history: ModelMessage[];
+  gap: string | null;
+  firstReply: boolean;
+}
+
 /**
- * Everything a turn needs from the database, fetched in ONE round-trip.
+ * Who is asking, and everything their turn needs from the database — fetched
+ * in ONE round-trip.
  *
  * Neon's HTTP driver is stateless: every `await db.select()` is its own HTTPS
  * request (~135 ms), and `Promise.all` does NOT help (the driver serialises
- * them anyway). `db.batch()` sends all the statements in a single request.
+ * them anyway). `db.batch()` sends all the statements in a single request —
+ * the user's own lookup by their session cookie included (`currentUserQuery`),
+ * so the route doesn't wait for it before asking for the rest.
  *
- * Returns null when the conversation doesn't exist, isn't owned by `userId`, or
- * has no persona — the ownership check lives in the WHERE clause, so batching
- * stays safe.
+ * `user` is null when the token logs no one in. `inputs` is null then too, and
+ * when the conversation doesn't exist, isn't theirs, or has no persona: every
+ * query is scoped to the token's user in its WHERE clause, so batching stays
+ * safe. Whether the user may converse at all is the caller's to check.
  */
-async function loadTurnInputs(sessionId: string, userId: string) {
-  const [sessionRows, userRows, memories, recentDesc] = await db.batch([
+export async function loadTurn(
+  sessionId: string,
+  tokenHash: string,
+): Promise<{ user: UserRow | null; inputs: TurnInputs | null }> {
+  const userId = sessionUserId(tokenHash);
+  const [userRows, sessionRows, memories, recentDesc] = await db.batch([
+    currentUserQuery(tokenHash),
     db
       .select()
       .from(sessions)
       .where(and(eq(sessions.id, sessionId), eq(sessions.userId, userId))),
-    db.select().from(users).where(eq(users.id, userId)),
     db
       .select()
       .from(userMemories)
@@ -126,25 +150,29 @@ async function loadTurnInputs(sessionId: string, userId: string) {
       .limit(HISTORY_LIMIT),
   ]);
 
+  const user = userRows[0]?.user ?? null;
   const session = withPersona(sessionRows[0]);
-  const user = userRows[0];
-  if (!session || !user) return null;
+  if (!user || !session) return { user, inputs: null };
 
   // The transcript comes back newest-first (so LIMIT keeps the RECENT window);
   // the model needs it chronological.
   const recentRows = [...recentDesc].reverse();
 
   return {
-    persona: session.persona,
     user,
-    memories,
-    profile: toProfile(user),
-    history: toHistory(recentRows),
-    // Measured BEFORE this turn's message is appended, so it describes the
-    // silence the learner is breaking right now.
-    gap: gapSinceLastUserMessage(recentRows),
-    // Until the persona has said something, their reply has to introduce them.
-    firstReply: !recentRows.some((row) => row.role === "teacher"),
+    inputs: {
+      sessionId,
+      user,
+      persona: session.persona,
+      memories,
+      profile: toProfile(user),
+      history: toHistory(recentRows),
+      // Measured BEFORE this turn's message is appended, so it describes the
+      // silence the learner is breaking right now.
+      gap: gapSinceLastUserMessage(recentRows),
+      // Until the persona has said something, their reply has to introduce them.
+      firstReply: !recentRows.some((row) => row.role === "teacher"),
+    },
   };
 }
 
@@ -160,24 +188,26 @@ function gapSinceLastUserMessage(rows: MessageRow[]): string | null {
 }
 
 /**
- * Persist durable facts picked up this turn. Keyed by (userId, key) so a
- * changed fact (e.g. moved city) overwrites the previous value instead of
- * piling up duplicates.
+ * The statements that persist the durable facts picked up this turn, for the
+ * turn's closing batch. Keyed by (userId, key) so a changed fact (e.g. moved
+ * city) overwrites the previous value instead of piling up duplicates — one
+ * statement each, so a key the model wrote twice simply ends on the last.
  */
-async function upsertUserMemories(userId: string, updates: MemoryUpdate[]) {
-  for (const update of updates) {
+function memoryUpserts(userId: string, updates: MemoryUpdate[]) {
+  return updates.flatMap((update) => {
     const key = update.key.trim().slice(0, 64);
     const fact = update.fact.trim().slice(0, 500);
-    if (!key || !fact) continue;
-
-    await db
-      .insert(userMemories)
-      .values({ userId, key, fact, category: update.category })
-      .onConflictDoUpdate({
-        target: [userMemories.userId, userMemories.key],
-        set: { fact, category: update.category, updatedAt: new Date() },
-      });
-  }
+    if (!key || !fact) return [];
+    return [
+      db
+        .insert(userMemories)
+        .values({ userId, key, fact, category: update.category })
+        .onConflictDoUpdate({
+          target: [userMemories.userId, userMemories.key],
+          set: { fact, category: update.category, updatedAt: new Date() },
+        }),
+    ];
+  });
 }
 
 export interface CreateSessionOptions {
@@ -197,9 +227,10 @@ export interface CreateSessionOptions {
  *
  * Nobody says anything yet: the learner speaks first, from the scene. So this
  * only invents the persona — rolled in code, written by the model (see
- * lib/ai/persona.ts) — and stores it on the conversation. From a context, the
- * model writes the persona from the learner's brief instead, and the roll only
- * fills what the brief leaves open.
+ * lib/ai/persona.ts), given a voice of their gender (lib/ai/voice.ts) — and
+ * stores it on the conversation. From a context, the model writes the persona
+ * from the learner's brief instead, and the roll only fills what the brief
+ * leaves open.
  *
  * Null when `contextId` isn't one of the learner's contexts.
  */
@@ -241,9 +272,11 @@ export async function createSession(
     daypart: options.daypart,
     weekday: options.weekday,
   };
-  const persona = context
+  const written = context
     ? await writeBriefPersona(request, { label: context.name, text: context.prompt })
     : await writeRandomPersona(request);
+  // Drawn once the gender is final: a brief can change the rolled one.
+  const persona: Persona = { ...written, voice: rollVoice(written.gender, recent) };
 
   const [session] = await db
     .insert(sessions)
@@ -282,78 +315,175 @@ async function writeBriefPersona(request: PersonaRequest, brief: PersonaBrief): 
   return buildBriefPersona(request.seed, details, brief);
 }
 
-/** Load one of the learner's conversations and its full transcript. */
+/** A conversation as the chat opens it: the scene, and the whole transcript. */
+export interface OpenConversation {
+  session: ClientSession;
+  messages: ClientMessage[];
+}
+
+/**
+ * The statements that load one conversation and its whole transcript, for a
+ * batch: `sessionId` is a plain id or a subquery that picks one.
+ *
+ * Only the conversation's statement is scoped to its owner; the transcript is
+ * thrown away by `toOpenConversation` unless that one came back.
+ */
+function conversationQueries(sessionId: string | SQLWrapper, userId: string | SQLWrapper) {
+  return [
+    db
+      .select()
+      .from(sessions)
+      .where(
+        and(eq(sessions.id, sessionId), eq(sessions.userId, userId), isNotNull(sessions.persona)),
+      ),
+    db
+      .select()
+      .from(messages)
+      .where(eq(messages.sessionId, sessionId))
+      .orderBy(asc(messages.createdAt)),
+  ] as const;
+}
+
+/**
+ * What `conversationQueries` returned, for the client. Null without a
+ * conversation, or when the transcript is another one's: a subquery that picks
+ * the most recent conversation runs once per statement, and a turn finishing
+ * on another device in between can move another one to the top.
+ */
+function toOpenConversation(
+  sessionRows: SessionRow[],
+  messageRows: MessageRow[],
+): OpenConversation | null {
+  const session = withPersona(sessionRows[0]);
+  if (!session || messageRows.some((row) => row.sessionId !== session.id)) return null;
+  return {
+    session: { id: session.id, scene: toSceneView(session.persona) },
+    messages: messageRows.map(toClientMessage),
+  };
+}
+
+/**
+ * The learner's most recently active conversation, as a subquery — or the one
+ * this device had open (`pinnedId`, lib/conversation-pin.ts) while it is still
+ * one of theirs.
+ */
+function openingSessionId(userId: string | SQLWrapper, pinnedId: string | null): SQLWrapper {
+  const theirs = and(eq(sessions.userId, userId), isNotNull(sessions.persona));
+  const latest = db
+    .select({ id: sessions.id })
+    .from(sessions)
+    .where(theirs)
+    .orderBy(desc(sessions.updatedAt))
+    .limit(1);
+  if (!pinnedId) return latest;
+  const pinned = db
+    .select({ id: sessions.id })
+    .from(sessions)
+    .where(and(eq(sessions.id, pinnedId), theirs));
+  return sql`coalesce(${pinned}, ${latest})`;
+}
+
+/** Load one of the learner's conversations and its full transcript, in one round-trip. */
 export async function getSession(
   sessionId: string,
   userId: string,
-): Promise<{ session: ClientSession; messages: ClientMessage[] } | null> {
-  const [row] = await db
-    .select()
-    .from(sessions)
-    .where(
-      and(
-        eq(sessions.id, sessionId),
-        eq(sessions.userId, userId),
-        isNotNull(sessions.persona),
-      ),
-    );
-  return loadTranscript(withPersona(row));
+): Promise<OpenConversation | null> {
+  const [sessionRows, messageRows] = await db.batch(conversationQueries(sessionId, userId));
+  return toOpenConversation(sessionRows, messageRows);
 }
 
 /**
- * The learner's most recently active conversation with its full transcript.
- * Used on cold boot (no localStorage hint), so the same conversation follows
- * the learner across devices. Null when they have none to resume.
+ * The learner's most recently active conversation with its full transcript,
+ * in one round-trip. Null when they have none to resume.
  */
-export async function getLatestSessionForUser(
-  userId: string,
-): Promise<{ session: ClientSession; messages: ClientMessage[] } | null> {
-  const [row] = await db
-    .select()
-    .from(sessions)
-    .where(and(eq(sessions.userId, userId), isNotNull(sessions.persona)))
-    .orderBy(desc(sessions.updatedAt))
-    .limit(1);
-  return loadTranscript(withPersona(row));
+export async function getLatestSessionForUser(userId: string): Promise<OpenConversation | null> {
+  const [sessionRows, messageRows] = await db.batch(
+    conversationQueries(openingSessionId(userId, null), userId),
+  );
+  return (
+    toOpenConversation(sessionRows, messageRows) ??
+    (sessionRows[0] ? getSession(sessionRows[0].id, userId) : null)
+  );
 }
 
 /**
- * One of the persona's lines and who said it, for its voice (/api/speech).
- * Null unless the message is a reply in one of `userId`'s conversations — the
- * ownership check lives in the WHERE clause.
+ * Everything /app opens with — and who is asking — in ONE round-trip: the
+ * learner, their contexts for "+ Nova", and the conversation to show with its
+ * whole transcript. That is the one this device had open (`pinnedId`), or
+ * else their most recently active one, which is what makes the chat follow
+ * the learner across devices. `conversation` is null when they have none to
+ * resume; `pinned` says whether it's the one the device had open.
+ *
+ * Every query is scoped to the user the session token logs in. Whether they
+ * may use the app at all is the caller's to check.
+ */
+export async function loadChatScreen(
+  tokenHash: string,
+  pinnedId: string | null,
+): Promise<{
+  user: UserRow | null;
+  contexts: ConversationContextView[];
+  conversation: OpenConversation | null;
+  pinned: boolean;
+}> {
+  const userId = sessionUserId(tokenHash);
+  const [userRows, contexts, sessionRows, messageRows] = await db.batch([
+    currentUserQuery(tokenHash),
+    db
+      .select({
+        id: conversationContexts.id,
+        name: conversationContexts.name,
+        prompt: conversationContexts.prompt,
+      })
+      .from(conversationContexts)
+      .where(eq(conversationContexts.userId, userId))
+      .orderBy(asc(conversationContexts.createdAt)),
+    ...conversationQueries(openingSessionId(userId, pinnedId), userId),
+  ]);
+  let conversation = toOpenConversation(sessionRows, messageRows);
+  // Picked the most recent one twice, and got two different ones: ask again,
+  // by the id the scene came with.
+  if (!conversation && sessionRows[0] && userRows[0]) {
+    conversation = await getSession(sessionRows[0].id, userRows[0].user.id);
+  }
+  return {
+    user: userRows[0]?.user ?? null,
+    contexts,
+    conversation,
+    pinned: conversation !== null && conversation.session.id === pinnedId,
+  };
+}
+
+/**
+ * One of the persona's lines and who said it, for its voice (/api/speech) —
+ * and who is asking for it, in the same round-trip: the voice starts that much
+ * sooner. `line` is null unless the message is a reply in one of that user's
+ * conversations; the ownership check lives in the WHERE clause.
  */
 export async function getPersonaLine(
   messageId: string,
-  userId: string,
-): Promise<{ text: string; persona: Persona } | null> {
-  const [row] = await db
-    .select({ content: messages.content, persona: sessions.persona })
-    .from(messages)
-    .innerJoin(sessions, eq(sessions.id, messages.sessionId))
-    .where(
-      and(
-        eq(messages.id, messageId),
-        eq(messages.role, "teacher"),
-        eq(sessions.userId, userId),
-        isNotNull(sessions.persona),
-      ),
-    )
-    .limit(1);
-  return row?.persona ? { text: row.content, persona: row.persona } : null;
-}
-
-async function loadTranscript(
-  session: (SessionRow & { persona: Persona }) | null,
-): Promise<{ session: ClientSession; messages: ClientMessage[] } | null> {
-  if (!session) return null;
-  const rows = await db
-    .select()
-    .from(messages)
-    .where(eq(messages.sessionId, session.id))
-    .orderBy(asc(messages.createdAt));
+  tokenHash: string,
+): Promise<{ user: UserRow | null; line: { text: string; persona: Persona } | null }> {
+  const [userRows, lineRows] = await db.batch([
+    currentUserQuery(tokenHash),
+    db
+      .select({ content: messages.content, persona: sessions.persona })
+      .from(messages)
+      .innerJoin(sessions, eq(sessions.id, messages.sessionId))
+      .where(
+        and(
+          eq(messages.id, messageId),
+          eq(messages.role, "teacher"),
+          eq(sessions.userId, sessionUserId(tokenHash)),
+          isNotNull(sessions.persona),
+        ),
+      )
+      .limit(1),
+  ]);
+  const row = lineRows[0];
   return {
-    session: { id: session.id, scene: toSceneView(session.persona) },
-    messages: rows.map(toClientMessage),
+    user: userRows[0]?.user ?? null,
+    line: row?.persona ? { text: row.content, persona: row.persona } : null,
   };
 }
 
@@ -367,11 +497,13 @@ async function loadTranscript(
 // reply reaches the screen without waiting for any JSON to be decided, and is
 // saved the moment it's complete (`reviewing`), so its voice can start while
 // the panels are being written.
+//
+// Nothing waits on the database that doesn't need to: the learner's message
+// is saved while the persona starts answering, the reply while the panels
+// start being written, and the turn's closing writes go in one round-trip.
 // ---------------------------------------------------------------------------
 
-export interface AdvanceArgs {
-  sessionId: string;
-  userId: string;
+export interface TurnArgs {
   message: string;
   /** The learner's LOCAL part of the day. */
   daypart?: Daypart;
@@ -386,34 +518,19 @@ function ndjsonLine(value: unknown): Uint8Array {
 }
 
 /**
- * The learner said something: persist it, stream the persona's reply and
- * persist that, then write the correction and the suggestions around it and
- * add them to the reply.
+ * The learner said something (`args.message`, in the conversation `inputs`
+ * were loaded for): persist it, stream the persona's reply and persist that,
+ * then write the correction and the suggestions around it and add them to the
+ * reply.
  *
- * Returns a streamed `Response` (NDJSON). Returns `null` only when the
- * conversation can't be found or the message is empty, in which case the
- * caller answers with a plain JSON error itself.
+ * Returns the streamed `Response` (NDJSON).
  */
-export async function advanceConversationStream(
-  args: AdvanceArgs,
-): Promise<Response | null> {
-  const { sessionId, userId } = args;
-
+export function streamTurn(inputs: TurnInputs, args: TurnArgs): Response {
+  const { sessionId, user, persona, profile, memories, history, gap, firstReply } = inputs;
   const text = args.message.trim();
-  if (!text) return null;
-
-  const inputs = await loadTurnInputs(sessionId, userId);
-  if (!inputs) return null;
-  const { persona, user, profile, memories, history, gap, firstReply } = inputs;
   // The level in the learner's settings, read fresh every turn: it's the one
   // they chose, and changing it takes effect on their very next message.
   const level: CEFRLevel = user.englishLevel;
-
-  // Persist the learner's message immediately so it is never lost.
-  const [userRow] = await db
-    .insert(messages)
-    .values({ sessionId, role: "user", content: text })
-    .returning();
 
   history.push({ role: "user", content: text });
 
@@ -429,48 +546,73 @@ export async function advanceConversationStream(
 
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
+      const send = (event: unknown) => controller.enqueue(ndjsonLine(event));
+      // Called off when the turn fails: a model call whose answer can no
+      // longer be saved is only paid for.
+      const abort = new AbortController();
       try {
-        controller.enqueue(
-          ndjsonLine({ type: "userMessage", userMessage: toClientMessage(userRow) }),
-        );
-
         // 1. The persona's reply, streamed. This is the only wait the learner
-        //    really feels.
+        //    really feels — so it starts right away, while their message is
+        //    saved (it is never lost: a reply only follows once it is). The
+        //    model doesn't need the message saved, and its first word takes
+        //    far longer to come than the insert does.
+        const savingMessage = db
+          .insert(messages)
+          .values({ sessionId, role: "user", content: text })
+          .returning()
+          .then(([row]) => row);
         let conversation = "";
-        await streamTeacherChat({ persona, history, context }, (delta) => {
-          conversation += delta;
-          controller.enqueue(ndjsonLine({ type: "partial", partial: { conversation } }));
-        });
+        let announced = false;
+        const replying = streamTeacherChat(
+          { persona, history, context },
+          (delta) => {
+            conversation += delta;
+            if (announced) send({ type: "partial", partial: { conversation } });
+          },
+          { abortSignal: abort.signal },
+        );
+        // Awaited below, after the message: if it fails first, this must not
+        // go unhandled in the meantime.
+        replying.catch(() => {});
+
+        send({ type: "userMessage", userMessage: toClientMessage(await savingMessage) });
+        announced = true;
+        if (conversation) send({ type: "partial", partial: { conversation } });
+        await replying;
         conversation = conversation.trim();
         if (!conversation) throw new Error("The model returned an empty reply.");
+
+        // 2. The correction and the suggestions — the suggestions are ways to
+        //    answer the reply, so they're written from its text, as soon as
+        //    it's complete. They don't need it saved: they start while it is.
+        const writingPanels = generateTeacherPanels(
+          {
+            profile,
+            memories,
+            history: history.slice(-PANELS_HISTORY_LIMIT),
+            context: { ...context, personaReply: conversation, brief: persona.brief },
+          },
+          { abortSignal: abort.signal },
+        ).catch((error: unknown) => {
+          // Non-fatal by design. The learner has already read the reply on
+          // screen; losing the correction for one turn is a far smaller failure
+          // than throwing away a message they just read.
+          if (!abort.signal.aborted) console.error("[chat stream] panels failed, degrading", error);
+          return null;
+        });
 
         // Saved as soon as it's complete, before its panels: the client needs
         // its id to ask for its voice (/api/speech), which then plays while the
         // panels are written. If the panels never come, the reply the learner
         // has already read and heard still stands.
-        const [replyRow] = await db
+        const replyRow = await db
           .insert(messages)
           .values({ sessionId, role: "teacher", content: conversation })
-          .returning();
-        controller.enqueue(
-          ndjsonLine({ type: "reviewing", teacherMessage: toClientMessage(replyRow) }),
-        );
+          .returning()
+          .then(([row]) => row);
+        send({ type: "reviewing", teacherMessage: toClientMessage(replyRow) });
 
-        // 2. The correction and the suggestions, once the reply exists — the
-        //    suggestions are ways to answer it.
-        const panels = await generateTeacherPanels({
-          profile,
-          memories,
-          history: history.slice(-PANELS_HISTORY_LIMIT),
-          context: { ...context, personaReply: conversation, brief: persona.brief },
-        }).catch((error: unknown) => {
-          // Non-fatal by design. The learner has already read the reply on
-          // screen; losing the correction for one turn is a far smaller failure
-          // than throwing away a message they just read.
-          console.error("[chat stream] panels failed, degrading", error);
-          return null;
-        });
-
+        const panels = await writingPanels;
         const turn: PersonaTurn = {
           conversation,
           level,
@@ -481,35 +623,26 @@ export async function advanceConversationStream(
           memoryUpdates: panels?.memoryUpdates ?? [],
         };
 
-        const [teacherRow] = await db
-          .update(messages)
-          .set({ payload: turn })
-          .where(eq(messages.id, replyRow.id))
-          .returning();
-        await upsertUserMemories(userId, turn.memoryUpdates);
-        await db
-          .update(sessions)
-          .set({ updatedAt: new Date() })
-          .where(eq(sessions.id, sessionId));
+        // The panels on the reply, the conversation to the top of the
+        // learner's list and what was learned about them: one round-trip.
+        await db.batch([
+          db.update(messages).set({ payload: turn }).where(eq(messages.id, replyRow.id)),
+          db.update(sessions).set({ updatedAt: new Date() }).where(eq(sessions.id, sessionId)),
+          ...memoryUpserts(user.id, turn.memoryUpdates),
+        ]);
 
-        controller.enqueue(
-          ndjsonLine({
-            type: "done",
-            turn,
-            teacherMessage: toClientMessage(teacherRow),
-            level,
-          }),
-        );
+        send({
+          type: "done",
+          turn,
+          teacherMessage: toClientMessage({ ...replyRow, payload: turn }),
+          level,
+        });
         controller.close();
       } catch (error) {
+        abort.abort();
         console.error("[chat stream]", error);
         try {
-          controller.enqueue(
-            ndjsonLine({
-              type: "error",
-              error: "Could not get a reply. Please try again.",
-            }),
-          );
+          send({ type: "error", error: "Could not get a reply. Please try again." });
         } finally {
           controller.close();
         }

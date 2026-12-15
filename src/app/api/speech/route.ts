@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { getCurrentUser } from "@/lib/auth/session";
+import { canUseApp, getSessionTokenHash } from "@/lib/auth/session";
 import { getPersonaLine } from "@/lib/services/conversation";
 import { speakPersonaLine, voiceFor } from "@/lib/ai/voice";
 
@@ -20,12 +20,9 @@ const messageIdSchema = z.string().uuid();
  * the browser's cache.
  */
 export async function GET(request: Request) {
-  const user = await getCurrentUser();
-  if (!user) {
+  const tokenHash = await getSessionTokenHash();
+  if (!tokenHash) {
     return NextResponse.json({ error: "Unauthorized." }, { status: 401 });
-  }
-  if (user.role !== "admin" && user.status !== "approved") {
-    return NextResponse.json({ error: "Account not approved." }, { status: 403 });
   }
 
   const messageId = messageIdSchema.safeParse(new URL(request.url).searchParams.get("messageId"));
@@ -33,7 +30,13 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: "Invalid message id." }, { status: 400 });
   }
 
-  const line = await getPersonaLine(messageId.data, user.id);
+  const { user, line } = await getPersonaLine(messageId.data, tokenHash);
+  if (!user) {
+    return NextResponse.json({ error: "Unauthorized." }, { status: 401 });
+  }
+  if (!canUseApp(user)) {
+    return NextResponse.json({ error: "Account not approved." }, { status: 403 });
+  }
   if (!line) {
     return NextResponse.json({ error: "Message not found." }, { status: 404 });
   }

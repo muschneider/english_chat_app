@@ -13,8 +13,8 @@ import {
  *                 watches, so time-to-first-character rules, then voice.
  * - `panels`    — what goes around a reply: the correction of the learner's
  *                 message, the three suggestions, memory. Accuracy and valid
- *                 JSON — and speed again, since the input box stays disabled
- *                 until it ends.
+ *                 JSON — and speed again, since the learner's next message
+ *                 only goes out once it ends (they can type it meanwhile).
  * - `persona`   — once per conversation: the character sheet and the scene,
  *                 written around the facts rolled in persona.ts. The learner
  *                 waits for it after pressing "Nova".
@@ -58,6 +58,11 @@ export interface ModelCallOptions {
    * model benchmark (`scripts/bench-models.ts`) sets it.
    */
   route?: ModelRoute;
+  /**
+   * Calls the request off: the turn it was made for failed, and its answer
+   * would only be paid for and thrown away.
+   */
+  abortSignal?: AbortSignal;
 }
 
 /**
@@ -87,9 +92,9 @@ export interface ModelCallOptions {
  *   gpt-5.6-luna med   8.5 / 11.1 s   92%            (previous)
  *   gpt-6-luna low     4.8 / 7.5 s    100%           6/2/2 and 7/2/1   ← chosen
  *   gpt-6-luna medium  10.9 / 16.2 s  100%           7/0/3, beats low 8/2 — but
- *                                     the input box stays disabled until this
- *                                     call ends, so it costs the learner ~5 s
- *                                     on every turn
+ *                                     the next message waits for this call to
+ *                                     end, so it costs the learner ~5 s on
+ *                                     every turn
  *   claude-haiku-5.5   10.5 / 14.6 s  100%           5/3/2; skipped a due
  *                                     assessment, and costs MORE than before:
  *                                     its tokenizer counts this app's prompts

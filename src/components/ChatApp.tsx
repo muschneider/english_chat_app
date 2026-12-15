@@ -1,15 +1,16 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import type { CEFRLevel } from "@/lib/ai/schema";
-import type { ClientMessage, ClientSession } from "@/lib/services/conversation";
+import type { CEFRLevel } from "@/lib/levels";
+import type { ClientMessage, OpenConversation } from "@/lib/services/conversation";
 import { mentionsName, type SceneView } from "@/lib/scene";
 import type { AppUser } from "@/lib/auth/types";
 import type { ContextOption } from "@/lib/contexts";
 import { logoutAction } from "@/lib/auth/actions";
 import { currentDaypart, currentWeekday } from "@/lib/time";
 import { readChatStream } from "@/lib/ai/chat-stream";
+import { pinConversation, readPinnedConversation, takeLegacyPin } from "@/lib/conversation-pin";
 import { personaVoice } from "@/lib/voice/player";
 import type { Recording } from "@/lib/voice/recorder";
 import { MessageBubble } from "./MessageBubble";
@@ -19,16 +20,17 @@ import { LevelBadge } from "./LevelBadge";
 import { ThemeToggle } from "./ThemeToggle";
 import { SceneCard } from "./SceneCard";
 import { NewConversationMenu } from "./NewConversationMenu";
-
-const STORAGE_KEY = "english-tutor-session-id";
+import { LinkPending } from "./LinkPending";
 
 /** `requestNewSession` asked for a context that no longer exists. */
 const CONTEXT_NOT_FOUND = "context-not-found";
 
-interface SessionPayload {
-  session: ClientSession;
-  messages: ClientMessage[];
-}
+/**
+ * A message as the chat holds it. A bubble drawn before its message was saved
+ * keeps its first, temporary id as `key` once the saved message replaces it:
+ * React keeps that bubble, instead of drawing — and animating in — a new one.
+ */
+type ChatMessage = ClientMessage & { key?: string };
 
 /**
  * Where a turn is: turning what they said into text (a spoken turn only),
@@ -37,26 +39,75 @@ interface SessionPayload {
  */
 type Phase = "idle" | "transcribing" | "waiting" | "streaming" | "reviewing";
 
+/**
+ * How far from the bottom (px) still counts as reading the newest message.
+ * From there the chat follows what comes in; a learner who scrolled further
+ * up to read something is left where they are.
+ */
+const FOLLOW_DISTANCE = 120;
+
+/** When the browser's back or forward button was last used (`performance.now()`). */
+let historyNavigationAt = -Infinity;
+if (typeof window !== "undefined") {
+  window.addEventListener("popstate", () => {
+    historyNavigationAt = performance.now();
+  });
+}
+
+/**
+ * The chat is being drawn because of the back or forward button. Next.js then
+ * brings the page back from its client cache: the conversation as it was when
+ * the page was rendered — without whatever was said since, or the
+ * conversation started since.
+ */
+function restoredFromHistory(): boolean {
+  return performance.now() - historyNavigationAt < 2000;
+}
+
 export function ChatApp({
   user,
   contexts,
+  initialConversation,
+  pinnedOnDevice,
 }: {
   user: AppUser;
   /** The conversations the learner set up in settings, for "+ Nova". */
   contexts: ContextOption[];
+  /**
+   * The conversation to open, with the page: this device's
+   * (lib/conversation-pin.ts), or else the learner's most recent. Null when
+   * they have none yet, and one is started here.
+   */
+  initialConversation: OpenConversation | null;
+  /** `initialConversation` is the one this device had open, not just the most recent. */
+  pinnedOnDevice: boolean;
 }) {
-  const [sessionId, setSessionId] = useState<string | null>(null);
-  const [scene, setScene] = useState<SceneView | null>(null);
-  const [messages, setMessages] = useState<ClientMessage[]>([]);
+  const [sessionId, setSessionId] = useState<string | null>(
+    initialConversation?.session.id ?? null,
+  );
+  const [scene, setScene] = useState<SceneView | null>(initialConversation?.session.scene ?? null);
+  const [messages, setMessages] = useState<ChatMessage[]>(initialConversation?.messages ?? []);
   const [level, setLevel] = useState<CEFRLevel>(user.englishLevel);
-  const [booting, setBooting] = useState(true);
-  const [creating, setCreating] = useState(false);
+  /** Opening another conversation than the one the page came with (see the boot below). */
+  const [booting, setBooting] = useState(false);
+  const [creating, setCreating] = useState(initialConversation === null);
   const [phase, setPhase] = useState<Phase>("idle");
   const [error, setError] = useState<string | null>(null);
   /** Learner messages said into the microphone in this visit (older ones: see `spoken`). */
   const [spokenIds, setSpokenIds] = useState<ReadonlySet<string>>(new Set());
+  /**
+   * Brought back by the back or forward button: the conversation on screen is
+   * Next's cached copy, being checked against the server (see the boot below).
+   * It can be read meanwhile, but nothing new goes out until the fresh one
+   * replaces it — or it would be replaced along with it.
+   */
+  const [refreshing, setRefreshing] = useState(
+    () => initialConversation !== null && restoredFromHistory(),
+  );
 
-  const bottomRef = useRef<HTMLDivElement>(null);
+  const scrollerRef = useRef<HTMLDivElement>(null);
+  /** The learner is at the newest message: the chat keeps it in view as it grows. */
+  const following = useRef(true);
   const booted = useRef(false);
 
   // Leaving the chat silences the persona.
@@ -64,24 +115,34 @@ export function ChatApp({
 
   const sending = phase !== "idle";
   const loading = booting || creating;
+  /** Nothing new can start: a turn is under way, or the conversation is being checked. */
+  const busy = sending || refreshing;
 
-  const scrollToBottom = useCallback(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-  }, []);
+  // Keep the newest message in view as the chat grows — before it's painted,
+  // and in one jump: a smooth scroll restarted on every token of a reply
+  // stutters and falls behind it.
+  useLayoutEffect(() => {
+    const scroller = scrollerRef.current;
+    if (scroller && following.current) scroller.scrollTop = scroller.scrollHeight;
+  }, [messages, phase, error, loading]);
 
-  useEffect(() => {
-    scrollToBottom();
-  }, [messages, phase, scrollToBottom]);
+  const onScroll = () => {
+    const scroller = scrollerRef.current;
+    if (!scroller) return;
+    following.current =
+      scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < FOLLOW_DISTANCE;
+  };
 
-  const openSession = useCallback((data: SessionPayload) => {
-    localStorage.setItem(STORAGE_KEY, data.session.id);
+  const openSession = useCallback((data: OpenConversation) => {
+    pinConversation(data.session.id);
+    following.current = true;
     setSessionId(data.session.id);
     setScene(data.session.scene);
     setMessages(data.messages);
   }, []);
 
   /** A new conversation: from one of the learner's contexts, or Random without one. */
-  const requestNewSession = useCallback(async (contextId?: string): Promise<SessionPayload> => {
+  const requestNewSession = useCallback(async (contextId?: string): Promise<OpenConversation> => {
     const res = await fetch("/api/session", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -92,48 +153,70 @@ export function ChatApp({
     return res.json();
   }, []);
 
-  // Boot: resume a conversation, or start one.
-  //
-  // The conversation is tied to the USER, not to the device:
-  //  1. If this device has a pinned conversation in localStorage, use it (fast
-  //     path — keeps the device's "active" chat stable across reloads).
-  //  2. Otherwise, ask the server for the user's most recent conversation —
-  //     which is what makes the chat follow the learner across devices.
-  //  3. Only when there is none do we start a new one, with a new person.
+  // Boot. The page came with the conversation to resume — this device's, or
+  // else the learner's most recent (the conversation is tied to the USER, so
+  // it follows them across devices) — already rendered by the server. What's
+  // left happens here:
+  //  - pin it, so this device opens it again next time;
+  //  - when the learner has none, start one, with a new person;
+  //  - after the back or forward button, ask again for the conversation the
+  //    device has open now: the page is a copy from Next's cache. The copy
+  //    stays on screen meanwhile;
+  //  - once per device: open the conversation it pinned back when the pin
+  //    lived in localStorage, if the server didn't already pick that one.
   useEffect(() => {
     // Strict Mode runs effects twice in development, and a second boot would
     // invent a second person for nothing.
     if (booted.current) return;
     booted.current = true;
 
-    async function boot() {
-      const pinned = localStorage.getItem(STORAGE_KEY);
-      if (pinned) {
-        const res = await fetch(`/api/session?id=${encodeURIComponent(pinned)}`);
-        if (res.ok) return openSession(await res.json());
-        // Gone, someone else's, or from before random personas — drop it.
-        localStorage.removeItem(STORAGE_KEY);
-      }
-
-      const latest = await fetch("/api/session");
-      if (latest.ok) return openSession(await latest.json());
-
-      setCreating(true);
-      openSession(await requestNewSession());
+    const shown = initialConversation?.session.id ?? null;
+    const restored = restoredFromHistory();
+    historyNavigationAt = -Infinity;
+    const legacy = takeLegacyPin();
+    const reopen = !pinnedOnDevice && legacy !== null && legacy !== shown ? legacy : null;
+    const wanted = reopen ?? (restored ? (readPinnedConversation() ?? shown) : null);
+    if (shown && !wanted) {
+      pinConversation(shown);
+      return;
     }
 
-    boot()
-      .catch(() => setError("Could not load the conversation. Check your connection and refresh."))
-      .finally(() => {
-        setBooting(false);
+    async function boot() {
+      if (wanted) {
+        // Only a conversation the page doesn't show waits behind "Loading…".
+        const waiting = reopen !== null || !shown;
+        if (waiting) {
+          setCreating(false);
+          setBooting(true);
+        }
+        try {
+          // Unreachable, it's the page's own that stays.
+          const res = await fetch(`/api/session?id=${encodeURIComponent(wanted)}`).catch(() => null);
+          if (res?.ok) return openSession(await res.json());
+          // Gone, someone else's, or from before random personas.
+          if (initialConversation) return openSession(initialConversation);
+        } finally {
+          if (waiting) setBooting(false);
+          setRefreshing(false);
+        }
+      }
+      setCreating(true);
+      try {
+        openSession(await requestNewSession());
+      } finally {
         setCreating(false);
-      });
-  }, [openSession, requestNewSession]);
+      }
+    }
+
+    boot().catch(() =>
+      setError("Could not load the conversation. Check your connection and refresh."),
+    );
+  }, [initialConversation, pinnedOnDevice, openSession, requestNewSession]);
 
   // The current conversation stays on screen until the new one is ready, so a
   // failure leaves the learner where they were instead of on an empty page.
   const handleNewConversation = async (contextId: string | null) => {
-    if (sending || loading) return;
+    if (busy || loading) return;
     personaVoice.stop();
     setError(null);
     setCreating(true);
@@ -151,14 +234,14 @@ export function ChatApp({
   };
 
   const handleSend = (text: string) => {
-    if (!sessionId || sending) return;
+    if (!sessionId || busy) return;
     setError(null);
     void runTurn(sessionId, text, false);
   };
 
   /** They held the button and talked: what they said becomes their message. */
   const handleVoice = async (recording: Recording) => {
-    if (!sessionId || sending) return;
+    if (!sessionId || busy) return;
     setError(null);
     setPhase("transcribing");
 
@@ -199,7 +282,7 @@ export function ChatApp({
    * answered aloud as well, as soon as the reply is complete.
    */
   const runTurn = async (sessionId: string, text: string, spoken: boolean) => {
-    const optimistic: ClientMessage = {
+    const optimistic: ChatMessage = {
       id: `temp-user-${Date.now()}`,
       role: "user",
       content: text,
@@ -211,9 +294,43 @@ export function ChatApp({
     // (the id its voice is asked for by), and `done` for the final one, with
     // its correction and suggestions.
     const tempReplyId = `temp-reply-${Date.now()}`;
+    // They just said something: show it, wherever they had scrolled to.
+    following.current = true;
     setMessages((prev) => [...prev, optimistic]);
     if (spoken) setSpokenIds((prev) => new Set(prev).add(optimistic.id));
     setPhase("waiting");
+
+    // The reply arrives a few characters at a time, many times a second; the
+    // screen only needs the newest text once per frame — every other render
+    // would be drawn over before anyone saw it.
+    let streamed: string | null = null;
+    let frame = 0;
+    const showStreamed = () => {
+      frame = 0;
+      const content = streamed;
+      streamed = null;
+      if (content === null) return;
+      setPhase("streaming");
+      setMessages((prev) =>
+        prev.some((m) => m.id === tempReplyId)
+          ? prev.map((m) => (m.id === tempReplyId ? { ...m, content } : m))
+          : [
+              ...prev,
+              {
+                id: tempReplyId,
+                role: "teacher",
+                content,
+                payload: null,
+                createdAt: new Date().toISOString(),
+              },
+            ],
+      );
+    };
+    const dropStreamed = () => {
+      cancelAnimationFrame(frame);
+      frame = 0;
+      streamed = null;
+    };
 
     let finished = false;
     let replied = false;
@@ -234,44 +351,35 @@ export function ChatApp({
 
       await readChatStream(res, (msg) => {
         switch (msg.type) {
-          case "userMessage":
-            // Swap the optimistic bubble for the persisted one (real id + createdAt).
+          case "userMessage": {
+            // Swap the optimistic bubble for the persisted one (real id +
+            // createdAt), in the same bubble.
+            const saved = msg.userMessage;
             setMessages((prev) =>
-              prev.map((m) => (m.id === optimistic.id ? msg.userMessage : m)),
+              prev.map((m) => (m.id === optimistic.id ? { ...saved, key: optimistic.id } : m)),
             );
-            if (spoken) setSpokenIds((prev) => new Set(prev).add(msg.userMessage.id));
-            break;
-          case "partial": {
-            const content = msg.partial.conversation;
-            if (!content) break;
-            setPhase("streaming");
-            setMessages((prev) =>
-              prev.some((m) => m.id === tempReplyId)
-                ? prev.map((m) => (m.id === tempReplyId ? { ...m, content } : m))
-                : [
-                    ...prev,
-                    {
-                      id: tempReplyId,
-                      role: "teacher",
-                      content,
-                      payload: null,
-                      createdAt: new Date().toISOString(),
-                    },
-                  ],
-            );
+            if (spoken) setSpokenIds((prev) => new Set(prev).add(saved.id));
             break;
           }
+          case "partial":
+            if (!msg.partial.conversation) break;
+            streamed = msg.partial.conversation;
+            frame ||= requestAnimationFrame(showStreamed);
+            break;
           case "reviewing": {
+            // The whole reply is here: whatever part of it was still waiting
+            // for a frame is part of it.
+            dropStreamed();
             const reply = msg.teacherMessage;
             replied = true;
             setPhase("reviewing");
             setMessages((prev) =>
               prev.some((m) => m.id === tempReplyId)
-                ? prev.map((m) => (m.id === tempReplyId ? reply : m))
+                ? prev.map((m) => (m.id === tempReplyId ? { ...reply, key: tempReplyId } : m))
                 : [...prev, reply],
             );
             // Talked to, they're answered aloud — while the panels are written.
-            if (spoken) void personaVoice.play(reply.id, reply.content);
+            if (spoken) void personaVoice.play(reply.id, reply.content, scene?.gender);
             break;
           }
           case "done": {
@@ -279,7 +387,7 @@ export function ChatApp({
             const reply = msg.teacherMessage;
             setMessages((prev) =>
               prev.some((m) => m.id === reply.id)
-                ? prev.map((m) => (m.id === reply.id ? reply : m))
+                ? prev.map((m) => (m.id === reply.id ? { ...reply, key: m.key } : m))
                 : [...prev.filter((m) => m.id !== tempReplyId), reply],
             );
             setLevel(msg.level as CEFRLevel);
@@ -293,6 +401,7 @@ export function ChatApp({
     } catch {
       // Handled below, together with a stream that ended without `done`.
     } finally {
+      dropStreamed();
       if (!finished) {
         // A reply that was never saved would vanish on reload, so it goes now.
         // One that reached `reviewing` was saved, and stays: only its
@@ -309,20 +418,26 @@ export function ChatApp({
   };
 
   // Spoken messages from earlier visits: the reply to each remembers it.
-  const spoken = new Set(spokenIds);
-  messages.forEach((m, i) => {
-    if (m.role !== "teacher" || !m.payload?.learnerSpoke) return;
-    const said = messages.slice(0, i).findLast((prev) => prev.role === "user");
-    if (said) spoken.add(said.id);
-  });
+  const spoken = useMemo(() => {
+    const ids = new Set(spokenIds);
+    let said: string | null = null;
+    for (const m of messages) {
+      if (m.role === "user") said = m.id;
+      else if (m.payload?.learnerSpoke && said) ids.add(said);
+    }
+    return ids;
+  }, [messages, spokenIds]);
 
   // The person's name stays hidden until they say it themselves — unless the
   // scene already says it, which only a context's can: there, the learner may
   // already know them.
-  const introduced =
-    scene !== null &&
-    (mentionsName(scene.text, scene.personaName) ||
-      messages.some((m) => m.role === "teacher" && mentionsName(m.content, scene.personaName)));
+  const introduced = useMemo(
+    () =>
+      scene !== null &&
+      (mentionsName(scene.text, scene.personaName) ||
+        messages.some((m) => m.role === "teacher" && mentionsName(m.content, scene.personaName))),
+    [scene, messages],
+  );
   const personaName = introduced && scene ? scene.personaName : null;
   const avatar = personaName ? personaName.charAt(0).toUpperCase() : "?";
   const initial = user.name.trim().charAt(0).toUpperCase() || "?";
@@ -360,13 +475,15 @@ export function ChatApp({
             aria-label="Configurações"
             className="grid h-9 w-9 place-items-center rounded-lg border border-slate-200 bg-white text-slate-600 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
           >
-            <svg className="h-5 w-5" viewBox="0 0 20 20" fill="currentColor" aria-hidden>
-              <path
-                fillRule="evenodd"
-                d="M8.34 1.804A1 1 0 019.32 1h1.36a1 1 0 01.98.804l.295 1.473c.497.144.97.34 1.409.582l1.25-.834a1 1 0 011.271.124l.962.962a1 1 0 01.124 1.272l-.834 1.25c.242.44.438.912.582 1.408l1.473.296a1 1 0 01.804.98v1.36a1 1 0 01-.804.98l-1.473.295a6.95 6.95 0 01-.582 1.409l.834 1.25a1 1 0 01-.124 1.271l-.962.962a1 1 0 01-1.272.124l-1.25-.834c-.44.242-.912.438-1.408.582l-.296 1.473a1 1 0 01-.98.804H9.32a1 1 0 01-.98-.804l-.295-1.473a6.957 6.957 0 01-1.409-.582l-1.25.834a1 1 0 01-1.271-.124l-.962-.962a1 1 0 01-.124-1.272l.834-1.25a6.957 6.957 0 01-.582-1.408l-1.473-.296A1 1 0 011 10.68V9.32a1 1 0 01.804-.98l1.473-.295c.144-.497.34-.97.582-1.409l-.834-1.25a1 1 0 01.124-1.271l.962-.962A1 1 0 015.383 3.03l1.25.834c.44-.242.912-.438 1.408-.582l.296-1.473zM10 13a3 3 0 100-6 3 3 0 000 6z"
-                clipRule="evenodd"
-              />
-            </svg>
+            <LinkPending className="grid">
+              <svg className="h-5 w-5" viewBox="0 0 20 20" fill="currentColor" aria-hidden>
+                <path
+                  fillRule="evenodd"
+                  d="M8.34 1.804A1 1 0 019.32 1h1.36a1 1 0 01.98.804l.295 1.473c.497.144.97.34 1.409.582l1.25-.834a1 1 0 011.271.124l.962.962a1 1 0 01.124 1.272l-.834 1.25c.242.44.438.912.582 1.408l1.473.296a1 1 0 01.804.98v1.36a1 1 0 01-.804.98l-1.473.295a6.95 6.95 0 01-.582 1.409l.834 1.25a1 1 0 01-.124 1.271l-.962.962a1 1 0 01-1.272.124l-1.25-.834c-.44.242-.912.438-1.408.582l-.296 1.473a1 1 0 01-.98.804H9.32a1 1 0 01-.98-.804l-.295-1.473a6.957 6.957 0 01-1.409-.582l-1.25.834a1 1 0 01-1.271-.124l-.962-.962a1 1 0 01-.124-1.272l.834-1.25a6.957 6.957 0 01-.582-1.408l-1.473-.296A1 1 0 011 10.68V9.32a1 1 0 01.804-.98l1.473-.295c.144-.497.34-.97.582-1.409l-.834-1.25a1 1 0 01.124-1.271l.962-.962A1 1 0 015.383 3.03l1.25.834c.44-.242.912-.438 1.408-.582l.296-1.473zM10 13a3 3 0 100-6 3 3 0 000 6z"
+                  clipRule="evenodd"
+                />
+              </svg>
+            </LinkPending>
           </Link>
 
           {user.role === "admin" && (
@@ -376,15 +493,17 @@ export function ChatApp({
               aria-label="Administração"
               className="hidden h-9 w-9 place-items-center rounded-lg border border-slate-200 bg-white text-slate-600 transition hover:bg-slate-50 sm:grid dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
             >
-              <svg className="h-5 w-5" viewBox="0 0 20 20" fill="currentColor" aria-hidden>
-                <path fillRule="evenodd" d="M10 1l7 3v5c0 4.25-2.9 8.06-7 9-4.1-.94-7-4.75-7-9V4l7-3zm0 5.5A2.25 2.25 0 107.75 8.75h4.5A2.25 2.25 0 0010 6.5z" clipRule="evenodd" />
-              </svg>
+              <LinkPending className="grid">
+                <svg className="h-5 w-5" viewBox="0 0 20 20" fill="currentColor" aria-hidden>
+                  <path fillRule="evenodd" d="M10 1l7 3v5c0 4.25-2.9 8.06-7 9-4.1-.94-7-4.75-7-9V4l7-3zm0 5.5A2.25 2.25 0 107.75 8.75h4.5A2.25 2.25 0 0010 6.5z" clipRule="evenodd" />
+                </svg>
+              </LinkPending>
             </Link>
           )}
 
           <NewConversationMenu
             contexts={contexts}
-            disabled={sending || loading}
+            disabled={busy || loading}
             onStart={handleNewConversation}
           />
 
@@ -412,7 +531,11 @@ export function ChatApp({
       </header>
 
       {/* Chat area */}
-      <div className="scroll-slim flex-1 overflow-y-auto px-3 py-5 sm:px-5">
+      <div
+        ref={scrollerRef}
+        onScroll={onScroll}
+        className="scroll-slim flex-1 overflow-y-auto px-3 py-5 sm:px-5"
+      >
         <div className="mx-auto flex max-w-3xl flex-col gap-4">
           {loading ? (
             <div className="flex flex-col items-center gap-3 pt-16 text-center text-slate-400 dark:text-slate-500">
@@ -431,12 +554,13 @@ export function ChatApp({
 
               {messages.map((m) => (
                 <MessageBubble
-                  key={m.id}
+                  key={m.key ?? m.id}
                   message={m}
                   avatar={avatar}
                   personaName={personaName}
                   nativeLanguage={user.nativeLanguage}
                   spoken={spoken.has(m.id)}
+                  gender={scene?.gender}
                 />
               ))}
 
@@ -473,8 +597,6 @@ export function ChatApp({
               {error}
             </div>
           )}
-
-          <div ref={bottomRef} />
         </div>
       </div>
 
@@ -484,7 +606,7 @@ export function ChatApp({
           onSend={handleSend}
           onVoice={handleVoice}
           onTalkStart={handleTalkStart}
-          disabled={sending}
+          busy={busy}
         />
       )}
     </div>

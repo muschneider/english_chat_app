@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import type { SceneView } from "@/lib/scene";
 import { setAudioSession } from "./recorder";
 
 /**
@@ -23,6 +24,8 @@ export interface VoiceState {
   /** The message being heard right now. */
   speakingId: string | null;
 }
+
+type Gender = SceneView["gender"];
 
 const IDLE: VoiceState = { loadingId: null, speakingId: null };
 /** Held back before playback starts, against an uneven connection. */
@@ -95,11 +98,11 @@ class PersonaVoice {
   }
 
   /**
-   * Say the persona's message `id`. `text` is the same line, for the browser's
-   * own voice to read if the real one can't be had. Resolves when it has been
-   * heard to the end, or stopped.
+   * Say the persona's message `id`. `text` is the same line, and `gender` the
+   * persona's, for the browser's own voice to read it if the real one can't be
+   * had. Resolves when it has been heard to the end, or stopped.
    */
-  async play(id: string, text: string): Promise<void> {
+  async play(id: string, text: string, gender?: Gender): Promise<void> {
     this.stop();
     const playback: Playback = { id, abort: new AbortController(), sources: [] };
     this.playback = playback;
@@ -172,7 +175,7 @@ class PersonaVoice {
     } catch (error) {
       if (!current()) return;
       console.warn("[voice] falling back to the browser's voice:", error);
-      await speakWithBrowser(text, playback.abort.signal, speaking);
+      await speakWithBrowser(text, gender, playback.abort.signal, speaking);
     } finally {
       if (current()) {
         this.playback = null;
@@ -210,12 +213,83 @@ function pcm16(bytes: Uint8Array, carry: number | null): { samples: Float32Array
   return { samples, carry: data.length % 2 === 1 ? data[data.length - 1] : null };
 }
 
-/** The browser's own voice: robotic, but better than silence. */
-function speakWithBrowser(text: string, signal: AbortSignal, onStart: () => void): Promise<void> {
+/**
+ * The browsers' English voices, by gender. Browsers don't say whether a voice
+ * is a man's or a woman's, so this goes by their names: Windows and Edge
+ * (Zira, Aria, David, Guy…), macOS and iOS (Samantha, Aaron…) and Chrome's own
+ * ("Google UK English Female"). Novelty and children's voices (Albert, Junior,
+ * Ana…) are left out on purpose.
+ */
+const BROWSER_VOICE_NAMES: Record<Gender, RegExp> = {
+  female: anyWord([
+    "female", "google us english",
+    // Windows and Edge
+    "zira", "aria", "jenny", "michelle", "emma", "ava", "libby", "sonia", "hazel", "susan",
+    "catherine", "natasha", "clara", "linda", "heera", "neerja",
+    // macOS and iOS
+    "samantha", "allison", "nicky", "victoria", "karen", "moira", "tessa", "fiona", "veena",
+    "kate", "serena", "martha", "flo", "sandy", "shelley", "kathy", "vicki", "agnes",
+  ]),
+  male: anyWord([
+    "male",
+    // Windows and Edge
+    "david", "mark", "guy", "christopher", "eric", "roger", "steffan", "andrew", "brian",
+    "ryan", "thomas", "william", "liam", "prabhat", "george", "james", "richard", "ravi",
+    // macOS and iOS
+    "aaron", "alex", "tom", "evan", "nathan", "daniel", "arthur", "gordon", "lee", "oliver",
+    "rishi", "reed", "eddy", "rocko", "fred", "ralph",
+  ]),
+};
+
+/** Any of `words`, as a word of its own: "Male" is not in "Google UK English Female". */
+function anyWord(words: readonly string[]): RegExp {
+  return new RegExp(`\\b(${words.join("|")})\\b`, "i");
+}
+
+/** The browser's voices. Chrome lists none until it has loaded them, soon after it's first asked. */
+function browserVoices(): Promise<SpeechSynthesisVoice[]> {
+  const voices = speechSynthesis.getVoices();
+  if (voices.length > 0) return Promise.resolve(voices);
   return new Promise((resolve) => {
-    if (typeof speechSynthesis === "undefined" || signal.aborted) return resolve();
+    const done = () => {
+      clearTimeout(timer);
+      speechSynthesis.removeEventListener("voiceschanged", done);
+      resolve(speechSynthesis.getVoices());
+    };
+    const timer = setTimeout(done, 1000);
+    speechSynthesis.addEventListener("voiceschanged", done);
+  });
+}
+
+/** One of the browser's English voices of `gender` — an American one if it has one. */
+function browserVoiceFor(
+  gender: Gender,
+  voices: readonly SpeechSynthesisVoice[],
+): SpeechSynthesisVoice | undefined {
+  const theirs = voices.filter(
+    (voice) => /^en([-_]|$)/i.test(voice.lang) && BROWSER_VOICE_NAMES[gender].test(voice.name),
+  );
+  return theirs.find((voice) => /^en[-_]us$/i.test(voice.lang)) ?? theirs[0];
+}
+
+/**
+ * The browser's own voice: robotic, but better than silence. A man's or a
+ * woman's, like the persona, whenever the browser has an English one of
+ * theirs; its default English voice when it doesn't.
+ */
+async function speakWithBrowser(
+  text: string,
+  gender: Gender | undefined,
+  signal: AbortSignal,
+  onStart: () => void,
+): Promise<void> {
+  if (typeof speechSynthesis === "undefined" || signal.aborted) return;
+  const voice = gender ? browserVoiceFor(gender, await browserVoices()) : undefined;
+  if (signal.aborted) return;
+  return new Promise((resolve) => {
     const utterance = new SpeechSynthesisUtterance(text);
-    utterance.lang = "en-US";
+    utterance.lang = voice?.lang ?? "en-US";
+    if (voice) utterance.voice = voice;
     utterance.rate = 0.95;
     utterance.onstart = onStart;
     utterance.onend = () => resolve();

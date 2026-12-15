@@ -10,16 +10,24 @@ interface Props {
   onVoice: (recording: Recording) => void;
   /** They pressed the microphone button. */
   onTalkStart: () => void;
-  disabled: boolean;
+  /**
+   * Nothing new can be sent or said yet: a turn is under way, or the
+   * conversation is still being loaded again. The box stays open meanwhile —
+   * they can write their next message, and one sent early goes out as soon
+   * as it can.
+   */
+  busy: boolean;
 }
 
 /**
  * The text box, and the round button next to it: a microphone to hold while
  * talking when the box is empty, the send button once something is typed.
  */
-export function ChatInput({ onSend, onVoice, onTalkStart, disabled }: Props) {
+export function ChatInput({ onSend, onVoice, onTalkStart, busy }: Props) {
   const [text, setText] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
+  /** They sent while `busy`: it goes out as soon as it can. */
+  const [queued, setQueued] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   const onProblem = useCallback((problem: TalkProblem) => setNotice(TALK_PROBLEMS[problem]), []);
@@ -27,7 +35,7 @@ export function ChatInput({ onSend, onVoice, onTalkStart, disabled }: Props) {
     setNotice(null);
     onTalkStart();
   }, [onTalkStart]);
-  const talk = usePushToTalk({ disabled, onStart, onRecorded: onVoice, onProblem });
+  const talk = usePushToTalk({ disabled: busy, onStart, onRecorded: onVoice, onProblem });
   const recording = talk.phase === "recording" || talk.phase === "stopping";
   const typing = text.trim().length > 0;
 
@@ -48,10 +56,17 @@ export function ChatInput({ onSend, onVoice, onTalkStart, disabled }: Props) {
 
   const submit = () => {
     const value = text.trim();
-    if (!value || disabled) return;
+    // While busy, it waits in the box.
+    setQueued(busy && value !== "");
+    if (!value || busy) return;
     onSend(value);
     setText("");
   };
+
+  // What it waited for is over: it goes now, as the box reads by then.
+  useEffect(() => {
+    if (queued && !busy) submit();
+  }, [queued, busy]);
 
   return (
     <div className="relative border-t border-slate-200 bg-white/80 px-3 py-3 backdrop-blur sm:px-4 dark:border-slate-800 dark:bg-slate-900/60">
@@ -87,10 +102,9 @@ export function ChatInput({ onSend, onVoice, onTalkStart, disabled }: Props) {
                 }
               }}
               rows={1}
-              disabled={disabled}
               placeholder="Type your message in English…"
               aria-label="Your message in English"
-              className="max-h-40 min-h-[2.75rem] flex-1 resize-none bg-transparent px-4 py-2.5 text-slate-800 outline-none placeholder:text-slate-400 disabled:opacity-60 dark:text-slate-100 dark:placeholder:text-slate-500"
+              className="max-h-40 min-h-[2.75rem] flex-1 resize-none bg-transparent px-4 py-2.5 text-slate-800 outline-none placeholder:text-slate-400 dark:text-slate-100 dark:placeholder:text-slate-500"
             />
           )}
         </div>
@@ -99,19 +113,28 @@ export function ChatInput({ onSend, onVoice, onTalkStart, disabled }: Props) {
           <button
             type="button"
             onClick={submit}
-            disabled={disabled}
-            aria-label="Send message"
-            className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-brand-600 text-white shadow-sm transition hover:bg-brand-700 disabled:cursor-not-allowed disabled:opacity-40"
+            aria-label={queued ? "Sends as soon as the reply is checked" : "Send message"}
+            title={queued ? "Sends as soon as the reply is checked" : undefined}
+            className={`grid h-11 w-11 shrink-0 place-items-center rounded-full bg-brand-600 text-white shadow-sm transition hover:bg-brand-700 ${
+              busy && !queued ? "opacity-60" : ""
+            }`}
           >
-            <svg className="h-5 w-5" viewBox="0 0 20 20" fill="currentColor" aria-hidden>
-              <path d="M3.4 2.6a1 1 0 00-1.34 1.24l1.85 5.16H11a1 1 0 010 2H3.91l-1.85 5.16a1 1 0 001.34 1.24l14-7a1 1 0 000-1.8l-14-7z" />
-            </svg>
+            {queued ? (
+              <span
+                aria-hidden
+                className="inline-block h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white"
+              />
+            ) : (
+              <svg className="h-5 w-5" viewBox="0 0 20 20" fill="currentColor" aria-hidden>
+                <path d="M3.4 2.6a1 1 0 00-1.34 1.24l1.85 5.16H11a1 1 0 010 2H3.91l-1.85 5.16a1 1 0 001.34 1.24l14-7a1 1 0 000-1.8l-14-7z" />
+              </svg>
+            )}
           </button>
         ) : (
           <button
             type="button"
             {...talk.bind}
-            disabled={disabled}
+            disabled={busy}
             aria-label="Segure para falar"
             aria-pressed={recording}
             title="Segure para falar · solte para enviar"

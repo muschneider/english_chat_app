@@ -198,15 +198,21 @@ o Gemini falhar, o texto dele (mais grosseiro com sotaque forte) é usado no
 lugar.
 
 **A voz da pessoa** é a ElevenLabs (`eleven-v4-turbo`), com uma voz americana
-escolhida pelo gênero da pessoa — sempre a mesma para a mesma pessoa
-(`voiceFor`). São vozes "Infinity": as vozes padrão da ElevenLabs (Sarah,
-Chris…) deixam de existir em 31/12/2026. O áudio chega como PCM em stream
+sorteada quando a conversa começa (`rollVoice`): uma das 5 femininas se a pessoa
+é uma mulher, uma das 6 masculinas se é um homem — fora as que você ouviu das
+duas últimas pessoas do mesmo gênero. Ela fica gravada na ficha
+(`Persona.voice`), então a pessoa fala com a mesma voz do começo ao fim; as
+conversas de antes do sorteio continuam com a voz que já tinham (`voiceFor`).
+São vozes "Infinity": as vozes padrão da ElevenLabs (Sarah, Chris…) deixam de
+existir em 31/12/2026. O áudio chega como PCM em stream
 (`GET /api/speech?messageId=…`) e toca enquanto baixa
 ([`src/lib/voice/player.ts`](src/lib/voice/player.ts)): a fala começa ~0,6 s
 depois do pedido. É por id de mensagem, nunca por texto livre — só falas reais
 da pessoa, nas conversas do próprio aluno, viram áudio (pago) — e fica no cache
 do navegador: "Listen" de novo não gera nem cobra de novo. Se a voz falhar, o
-navegador lê a frase com a voz dele.
+navegador lê a frase com uma voz dele em inglês, do mesmo gênero da pessoa
+quando ele tiver uma — os navegadores não dizem o gênero das vozes, então vai
+pelo nome (Zira, Samantha, David, Aaron…); sem nenhuma, fica a voz padrão.
 
 **No navegador**, a gravação é feita com um AudioWorklet
 ([`public/voice/pcm-capture.worklet.js`](public/voice/pcm-capture.worklet.js),
@@ -235,8 +241,8 @@ microfone só funciona em HTTPS (ou `localhost`).
 
 O que o aluno sente não é a qualidade do modelo — é **quanto tempo a tela fica
 parada**. E são duas esperas, não uma: o primeiro caractere da resposta, e os
-cartões de correção e sugestões (a caixa de texto fica desabilitada até o turno
-ser persistido). Então a
+cartões de correção e sugestões (dá para ir escrevendo a próxima mensagem, mas
+ela só sai quando o turno é persistido). Então a
 escolha é feita **medindo**, com os prompts e as funções reais do app
 (`npm run bench:models`, em `scripts/bench-models.ts`) — não por reputação nem
 por tabela de preço.
@@ -288,8 +294,9 @@ O que ficou de fora, e por quê:
   e, nos turnos de avaliação, empatou com o `gpt-6-luna` custando 10× e levando
   ~20 s. Mais inteligência não é mais conversa.
 - **`medium` nos painéis** — melhor que `low` (8 × 2 no juiz), mas ~5 s a mais
-  de caixa de texto bloqueada em todo turno. Vale reavaliar se o input deixar
-  de esperar pelos painéis.
+  de espera para a próxima mensagem sair, em todo turno. A caixa de texto já
+  não fica bloqueada (dá para ir escrevendo), então vale medir de novo se o
+  aluno sente essa espera.
 - **`low` no chat** — melhor que `none` (5 × 2) mas dobra a espera pelo primeiro
   caractere.
 
@@ -380,6 +387,47 @@ modelo tinha que se comprometer com a estrutura JSON desde o primeiro token, e
 
 A ficha da pessoa é uma terceira chamada, uma vez por conversa, ao clicar em
 "Nova".
+
+### Nada espera à toa
+
+Em volta das chamadas aos modelos, cada ida ao Neon é uma requisição HTTPS
+(~135 ms medidos de um computador no Brasil; poucos ms da Vercel, na mesma
+região do banco) — e cada ida e volta do navegador ao servidor também conta:
+
+- **Uma ida ao banco por requisição.** Quem está logado é buscado pelo cookie
+  no mesmo `db.batch()` que os dados da página, do turno ou da voz
+  (`currentUserQuery` e `sessionUserId` em `lib/auth/session.ts`): cada query
+  já vem filtrada pelo dono do cookie, então nada de outro aluno volta antes da
+  checagem.
+- **Em paralelo, não em fila.** A mensagem do aluno é gravada enquanto a pessoa
+  começa a responder; a resposta, enquanto os cartões começam a ser escritos; e
+  o fim do turno (cartões, memória, conversa no topo da lista) vai num só
+  batch.
+- **O `/app` já chega com a conversa.** O servidor renderiza a conversa aberta —
+  a deste aparelho, guardada num cookie (`lib/conversation-pin.ts`), ou a mais
+  recente — em vez de o navegador pedi-la depois de carregar a página. Só depois
+  do botão Voltar/Avançar ela é pedida de novo (`GET /api/session`): o Next
+  devolve a página do cache dele, como estava quando foi renderizada.
+- **Sem `loading.tsx`.** Com as páginas respondendo em uma ida ao banco, uma
+  tela de carregamento só atrasava o conteúdo: o React a mantém por pelo menos
+  300 ms. Quando uma navegação demora (servidor frio), o link clicado pulsa
+  (`LinkPending`).
+- **No navegador.** O zod não vai mais para o bundle (os níveis CEFR moram em
+  `lib/levels.ts`, sem ele): eram 289 KB dos 397 KB de JavaScript próprio do
+  `/app`. Durante o stream, só a bolha que está crescendo é redesenhada, no
+  máximo uma vez por frame. A caixa de texto fica aberta durante o turno, e um
+  Enter nesse meio-tempo envia assim que ele termina.
+
+Medido no navegador, com o banco a ~110 ms por ida e os modelos simulados (1ª
+palavra em 0,3 s, cartões em 2,5 s), mediana de 7 rodadas:
+
+| | Antes | Depois |
+| --- | --- | --- |
+| Abrir o `/app` → última mensagem na tela | 729 ms | 143 ms |
+| ⚙ → configurações na tela | 287 ms | 156 ms |
+| Voltar ao chat → última mensagem na tela | 637 ms | 151 ms |
+| Enter → 1ª palavra da resposta | 690 ms | 477 ms |
+| Enter → correção e sugestões | 3880 ms | 3278 ms |
 
 ### Cache de prompt
 
@@ -615,7 +663,7 @@ src/
   components/                # ChatApp, NewConversationMenu, SceneCard, MessageBubble,
                              # FeedbackCard, SuggestionsCard, ChatInput, PushToTalk,
                              # TranslatableText, LanguageSettingsForm, LevelSettingsForm,
-                             # ConversationContextsSettings,
+                             # ConversationContextsSettings, LinkPending,
                              # auth/{AuthShell,LoginForm,RegisterForm,
                              # ForgotForm,ResetForm,ChangePasswordForm}...
   lib/
@@ -638,6 +686,8 @@ src/
       player.ts              # toca a voz da pessoa enquanto ela baixa (Web Audio)
     scene.ts                 # o que a tela pode saber da pessoa (cena + nome oculto)
     contexts.ts              # contextos de conversa: limites e tipos (cliente e servidor)
+    conversation-pin.ts      # qual conversa este aparelho tem aberta (cookie)
+    theme.ts, theme-cookie.ts # o cookie do tema: no servidor / no navegador
     auth/
       actions.ts             # register, login, logout, aprovar/rejeitar,
                              # update level/language, forgetMemory,
@@ -645,7 +695,8 @@ src/
                              # forgot/reset/changePassword, logoutAllOther
       password.ts            # hash/verify (scrypt)
       reset.ts               # tokens de reset (criar, validar, consumir)
-      session.ts             # sessão por cookie HttpOnly (auth_sessions)
+      session.ts             # sessão por cookie HttpOnly (auth_sessions), e as
+                             # queries para buscar o usuário no batch da página
       validation.ts          # Zod (register, login, password, reset, change, contexto)
     email/smtp.ts            # wrapper Nodemailer/SMTP (envio do e-mail de reset)
     languages.ts             # lista de línguas nativas suportadas (código + label)
@@ -657,7 +708,8 @@ src/
       index.ts               # cliente Drizzle + Neon (lazy)
     services/conversation.ts # orquestra IA + banco: criar conversa, turno, memória
     time.ts                  # daypart, weekday e "há quanto tempo você sumiu"
-    levels.ts                # níveis até o seu / o nível de cima (para os prompts)
+    levels.ts                # os níveis CEFR (sem zod: vão para o navegador) e
+                             # os níveis até o seu / o de cima (para os prompts)
     levelMeta.ts
 public/voice/
   pcm-capture.worklet.js     # captura do microfone (roda na thread de áudio)

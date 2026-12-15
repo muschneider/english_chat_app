@@ -1,9 +1,15 @@
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { asc, desc, eq } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { conversationContexts, userMemories } from "@/lib/db/schema";
 import type { MemoryCategory } from "@/lib/db/schema";
-import { requireUser } from "@/lib/auth/session";
+import {
+  currentUserQuery,
+  getSessionTokenHash,
+  sessionUserId,
+  userOrRedirect,
+} from "@/lib/auth/session";
 import {
   forgetMemoryAction,
   logoutAction,
@@ -13,6 +19,7 @@ import { LevelSettingsForm } from "@/components/LevelSettingsForm";
 import { LanguageSettingsForm } from "@/components/LanguageSettingsForm";
 import { ConversationContextsSettings } from "@/components/ConversationContextsSettings";
 import { ChangePasswordForm } from "@/components/auth/ChangePasswordForm";
+import { LinkPending } from "@/components/LinkPending";
 
 export const dynamic = "force-dynamic";
 
@@ -28,12 +35,16 @@ const CATEGORY_LABEL: Record<MemoryCategory, string> = {
 };
 
 export default async function SettingsPage() {
-  const user = await requireUser();
-  const [memories, contexts] = await db.batch([
+  const tokenHash = await getSessionTokenHash();
+  if (!tokenHash) redirect("/login");
+  const userId = sessionUserId(tokenHash);
+  // Who is asking and everything on the page, in one round-trip.
+  const [userRows, memories, contexts] = await db.batch([
+    currentUserQuery(tokenHash),
     db
       .select()
       .from(userMemories)
-      .where(eq(userMemories.userId, user.id))
+      .where(eq(userMemories.userId, userId))
       .orderBy(desc(userMemories.updatedAt)),
     db
       .select({
@@ -42,9 +53,10 @@ export default async function SettingsPage() {
         prompt: conversationContexts.prompt,
       })
       .from(conversationContexts)
-      .where(eq(conversationContexts.userId, user.id))
+      .where(eq(conversationContexts.userId, userId))
       .orderBy(asc(conversationContexts.createdAt)),
   ]);
+  const user = userOrRedirect(userRows[0]?.user);
 
   return (
     <main className="mx-auto min-h-[100dvh] max-w-2xl px-4 py-8">
@@ -62,7 +74,7 @@ export default async function SettingsPage() {
             href="/app"
             className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm font-semibold text-slate-600 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
           >
-            ← Voltar às conversas
+            <LinkPending>← Voltar às conversas</LinkPending>
           </Link>
           <form action={logoutAction}>
             <button

@@ -1,6 +1,6 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { CEFR_LEVELS, type CEFRLevel } from "@/lib/ai/schema";
+import { CEFR_LEVELS, type CEFRLevel } from "@/lib/levels";
 import { LEVEL_META } from "@/lib/levelMeta";
 import { DEFAULT_LANGUAGE, LANGUAGES } from "@/lib/languages";
 

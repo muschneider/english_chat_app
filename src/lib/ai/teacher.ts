@@ -255,6 +255,7 @@ async function generateStructured<SCHEMA extends z.ZodType>(call: {
   schema: SCHEMA;
   system: SystemPrompt;
   messages: ModelMessage[];
+  abortSignal?: AbortSignal;
 }): Promise<z.output<SCHEMA>> {
   const attempt = async (route: ModelRoute): Promise<z.output<SCHEMA>> => {
     const startedAt = Date.now();
@@ -266,6 +267,7 @@ async function generateStructured<SCHEMA extends z.ZodType>(call: {
         schema: call.schema,
         instructions: cachedInstructions(call.system.stable, call.system.volatile),
         messages: call.messages,
+        abortSignal: call.abortSignal,
         ...CALL_OPTIONS,
       });
       ({ usage, providerMetadata } = result);
@@ -374,6 +376,7 @@ export async function streamTeacherChat(
     // included; the model stops as soon as the line is naturally done.
     maxOutputTokens: 2048,
     maxRetries: 2,
+    abortSignal: options.abortSignal,
   });
 
   let full = "";
@@ -426,5 +429,6 @@ export async function generateTeacherPanels(
     schema: panelsSchema,
     system,
     messages,
+    abortSignal: options.abortSignal,
   });
 }

@@ -1,23 +1,23 @@
-import { asc, eq } from "drizzle-orm";
-import { db } from "@/lib/db";
-import { conversationContexts } from "@/lib/db/schema";
-import { requireApprovedUser } from "@/lib/auth/session";
+import { cookies } from "next/headers";
+import { redirect } from "next/navigation";
+import { approvedUserOrRedirect, getSessionTokenHash } from "@/lib/auth/session";
+import { loadChatScreen } from "@/lib/services/conversation";
+import { CONVERSATION_COOKIE, parsePinnedConversation } from "@/lib/conversation-pin";
 import { toContextOption } from "@/lib/contexts";
 import { ChatApp } from "@/components/ChatApp";
 
 export const dynamic = "force-dynamic";
 
 export default async function AppPage() {
-  const user = await requireApprovedUser();
-  const contexts = await db
-    .select({
-      id: conversationContexts.id,
-      name: conversationContexts.name,
-      prompt: conversationContexts.prompt,
-    })
-    .from(conversationContexts)
-    .where(eq(conversationContexts.userId, user.id))
-    .orderBy(asc(conversationContexts.createdAt));
+  const tokenHash = await getSessionTokenHash();
+  if (!tokenHash) redirect("/login");
+  const pinnedId = parsePinnedConversation((await cookies()).get(CONVERSATION_COOKIE)?.value);
+
+  // The learner, their contexts and the conversation to open, in one
+  // round-trip: the page arrives with the conversation already in it, instead
+  // of the browser asking for it once the page has loaded.
+  const screen = await loadChatScreen(tokenHash, pinnedId);
+  const user = approvedUserOrRedirect(screen.user);
 
   return (
     <ChatApp
@@ -30,7 +30,9 @@ export default async function AppPage() {
         englishLevel: user.englishLevel,
         nativeLanguage: user.nativeLanguage,
       }}
-      contexts={contexts.map(toContextOption)}
+      contexts={screen.contexts.map(toContextOption)}
+      initialConversation={screen.conversation}
+      pinnedOnDevice={screen.pinned}
     />
   );
 }
