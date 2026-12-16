@@ -749,7 +749,12 @@ scripts/
   (`learnerMessage`), nunca reescrita pelo modelo. Se o modelo listar os erros
   mas esquecer a versão inteira, o cartão a remonta aplicando as correções.
 - **Três jeitos de continuar** → `SuggestionsCard.tsx`, campo `suggestions`
-  (`answer`, `another`, `question`). Aberto só na resposta mais recente.
+  (`answer`, `another`, `question`, mais `replyFocus`, nunca exibido: a pergunta
+  da última fala da pessoa, que o modelo copia antes de escrever as opções). A
+  chamada recebe a conversa como **uma** transcrição (`buildPanelsInput`, em
+  `prompt.ts`), terminando na fala que as sugestões respondem — em turnos de
+  chat, o modelo se punha no lugar da pessoa e escrevia a próxima fala *dela*.
+  Aberto só na resposta mais recente.
 - **Nível estrito** → coluna `users.english_level` (escolhida no `/register`,
   editável em `/settings`), lida **a cada turno**: mudar o nível vale a partir
   da próxima mensagem, inclusive na conversa atual. Nada a muda sozinho.

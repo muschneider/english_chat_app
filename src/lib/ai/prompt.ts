@@ -1,3 +1,4 @@
+import type { ModelMessage } from "ai";
 import { z } from "zod";
 import type { UserMemoryRow } from "@/lib/db/schema";
 import type { Daypart } from "@/lib/time";
@@ -650,13 +651,17 @@ conversation they set up themselves — and you do two jobs for them — only th
 two:
 1. FEEDBACK: check and correct the message they just sent.
 2. SUGGESTIONS: give them three ideas for their next message.
-The other person's reply was written separately and is already on their screen.
-You don't write it and you can't change it.
+You are not in the conversation: you read it from the outside, as a
+transcript, where LEARNER is the learner and OTHER PERSON is who they're
+talking to. The other person's newest reply was written separately and is
+already on the learner's screen. You don't write it and you can't change it.
 
-Everything you write is about ONE exchange, and [THIS EXCHANGE], below, quotes
-both halves of it: the_message_to_correct — the only thing 'feedback' may judge
-— and the_reply_to_answer — the message the suggestions must answer. The
-transcript is only there for context.
+Everything you write is about ONE exchange: the last one of the transcript.
+[THIS EXCHANGE] quotes both halves of it: the_message_to_correct — the
+learner's newest message, the only thing 'feedback' may judge — and then
+the_reply_to_answer — the other person's answer to it, the last message of the
+conversation, which the suggestions answer. Everything before it is context
+only.
 
 === 1. FEEDBACK — the_message_to_correct, nothing else ===
 Check everything in it and correct ALL of it:
@@ -693,16 +698,41 @@ only words and grammar at their level or below. If the right fix needs grammar
 above their level, use simpler grammar from their level that says the same
 thing.
 
-=== 2. SUGGESTIONS — ideas for their next message ===
-Three different ways to answer the_reply_to_answer:
-- 'answer' (Option A): a natural, direct answer to it.
-- 'another' (Option B): a different answer, sharing an opinion or a personal
-  experience.
-- 'question' (Option C): a natural question they could ask the other person, to
-  keep the conversation going.
+=== 2. SUGGESTIONS — what the learner could say next ===
+The learner is reading the_reply_to_answer right now, and it's their turn to
+talk. The suggestions are three things THEY could say back to it: the
+learner's own words, to the other person — never the other person's next line.
+
+Keep straight who is who. Whatever the learner has said about themselves
+stays true in every option. Whatever the other person has, does or knows is
+theirs: when they've said they don't have something, don't know something or
+haven't done something, no option asks them about it.
+
+'replyFocus' comes first and is never shown: it is what the options respond
+to. When the_reply_to_answer asks the learner something, copy that question
+word for word (the last one, if it asks two). When it asks nothing, say in a
+few words what it says.
+- 'answer' (Option A): a real answer to 'replyFocus' — when it's a question,
+  that exact question — the way a person would say it: with a detail, a
+  reason or an example, not just "yes" or a name.
+- 'another' (Option B): a genuinely different answer to it, not Option A with
+  other details: the other choice, the other side, an opinion with a reason,
+  or something that happened to them. It still answers 'replyFocus'.
+- 'question' (Option C): a question back to the other person, about something
+  else they said in the_reply_to_answer — their news, their opinion, their
+  story — that the learner would really want to know more about. Never
+  something they've already told. Their own question sent back ("And you?")
+  only when the reply says nothing else.
 For all three:
-- About THIS conversation — answer what was actually said. Nothing that would
-  fit any chat.
+- Move the conversation forward from the_reply_to_answer. Never answer an
+  older message again, and never repeat what the learner has already said.
+- Talk like a person, not a form. When the reply also greets them, warns them,
+  thanks them or jokes, an option can react to that first, in a few words.
+  When the other person has just said their name, at least one option says
+  the learner's first name back (it's under [THE LEARNER]).
+- When the reply asks nothing — a story, an opinion, a joke — react to it the
+  way a person would: agree or disagree and say why, add something of their
+  own, ask about it. When they share something hard, react with care first.
 - When there's a [THE LEARNER'S BRIEF], they fit it. If it gives the learner a
   role (a tourist, a job candidate…), they answer as that person, with true
   facts about the learner only where the role leaves room.
@@ -710,10 +740,10 @@ For all three:
 - Short: one or two sentences each.
 - Only words and grammar at their level or below. Natural, everyday American
   English.
-- Real answers, with real content. Where you know true facts about them (under
-  [THE LEARNER]), use them, so the answer is something they could really say.
-  Where you don't, invent a small, ordinary, concrete detail (going to the
-  supermarket, a cousin's birthday) — never a vague answer that just echoes
+- Real answers, with real content. Use what the learner said earlier and the
+  true facts under [THE LEARNER] when they fit what the reply is about — never
+  drag in one that doesn't. Where nothing you know fits, invent a small,
+  ordinary, concrete detail that does — never a vague answer that just echoes
   the question back.
 - Three genuinely different ideas, not one sentence written three ways.
 
@@ -739,7 +769,7 @@ function learnerBlock(profile: LearnerProfile, memories: UserMemoryRow[]): strin
   ];
   if (memories.length > 0) {
     lines.push(
-      "True facts about them, from earlier conversations — use them so the suggestions are things they could really say:",
+      "True facts about them, from earlier conversations — for the suggestions, where they fit what the reply is about:",
     );
     for (const m of memories) lines.push(`- ${m.key} [${m.category}]: ${m.fact}`);
   } else {
@@ -790,34 +820,15 @@ function explanationLanguageBlock(profile: LearnerProfile, level: CEFRLevel): st
   ].join("\n");
 }
 
-/** System prompt for the panels of one exchange (see `PANELS_INSTRUCTIONS`). */
+/**
+ * System prompt for the panels of one exchange (see `PANELS_INSTRUCTIONS`).
+ * The exchange itself goes in the user message, from `buildPanelsInput`.
+ */
 export function buildPanelsSystem(
   profile: LearnerProfile,
   memories: UserMemoryRow[],
   ctx: TurnContext,
 ): SystemPrompt {
-  // The two anchors that keep the panels on THIS exchange. Without them the
-  // model corrects whichever old message looks most correctable, and suggests
-  // answers to a question that was asked turns ago.
-  const exchange = ["[THIS EXCHANGE]"];
-  if (ctx.learnerMessage !== undefined) {
-    exchange.push(
-      `the_message_to_correct (their newest message — the ONLY one 'feedback' may judge):\n${JSON.stringify(ctx.learnerMessage)}`,
-    );
-  }
-  if (ctx.spoken) {
-    // Spoken, a message's spelling is a machine's: correcting it would teach
-    // nothing, and blame the learner for the transcriber.
-    exchange.push(
-      "how_they_sent_it: SPOKEN, not typed — the_message_to_correct is an automatic transcript of their voice. Spelling, punctuation, capital letters and words that sound the same (their / there, to / too) came from the transcriber, not from them: never correct or mention those. Correct everything they actually said: grammar, wrong words, missing words, expressions.",
-    );
-  }
-  if (ctx.personaReply !== undefined) {
-    exchange.push(
-      `the_reply_to_answer (the other person's newest message, already on their screen — the suggestions answer THIS):\n${JSON.stringify(ctx.personaReply)}`,
-    );
-  }
-
   const brief = ctx.brief
     ? [
         [
@@ -837,8 +848,63 @@ export function buildPanelsSystem(
         "LEVEL — a strict limit for 'corrected', 'naturalAlternative', every suggestion, and the grammar ideas used in explanations:",
         ...levelLimit(ctx.level),
       ].join("\n"),
-      exchange.join("\n"),
-      "Now write the JSON object for this exchange, exactly as OUTPUT FORMAT above describes — nothing else.",
     ].join("\n\n"),
   };
+}
+
+const SPEAKERS = { user: "LEARNER", assistant: "OTHER PERSON" } as const;
+
+/**
+ * The panels call's one user message: the conversation as a transcript, with
+ * this exchange — the learner's newest message, then the reply to it — last.
+ *
+ * Handed over as chat turns instead, the transcript ended on the learner's
+ * message and sat the model in the other person's seat: the suggestions came
+ * out as that person's next line ("You're right — I don't have one yet"), or
+ * asked them about the learner's own life. Read as a transcript, the model is
+ * outside the conversation, and the reply to answer is the last thing it reads.
+ *
+ * `history` ends with the learner's newest message, as the chat call gets it;
+ * that one is quoted in THIS EXCHANGE instead, by name. Without the two names
+ * the model corrects whichever old message looks most correctable, and
+ * suggests answers to a question that was asked turns ago.
+ */
+export function buildPanelsInput(history: ModelMessage[], ctx: TurnContext): string {
+  const last = history.at(-1);
+  const earlier =
+    last?.role === "user" && last.content === ctx.learnerMessage ? history.slice(0, -1) : history;
+  const transcript = earlier.flatMap((message) => {
+    if (message.role !== "user" && message.role !== "assistant") return [];
+    const text = typeof message.content === "string" ? message.content.trim() : "";
+    return text ? [`${SPEAKERS[message.role]}: ${JSON.stringify(text)}`] : [];
+  });
+
+  const exchange = [
+    "[THIS EXCHANGE — the last two messages of the conversation: everything you write is about them]",
+  ];
+  if (ctx.learnerMessage !== undefined) {
+    exchange.push(
+      `the_message_to_correct (the learner's newest message — the ONLY one 'feedback' may judge):\n${JSON.stringify(ctx.learnerMessage)}`,
+    );
+  }
+  if (ctx.spoken) {
+    // Spoken, a message's spelling is a machine's: correcting it would teach
+    // nothing, and blame the learner for the transcriber.
+    exchange.push(
+      "how_they_sent_it: SPOKEN, not typed — the_message_to_correct is an automatic transcript of their voice. Spelling, punctuation, capital letters and words that sound the same (their / there, to / too) came from the transcriber, not from them: never correct or mention those. Correct everything they actually said: grammar, wrong words, missing words, expressions.",
+    );
+  }
+  if (ctx.personaReply !== undefined) {
+    exchange.push(
+      `the_reply_to_answer (what the other person said back to it — the LAST message of the conversation, on the learner's screen right now. The suggestions are what the learner could say back to THIS):\n${JSON.stringify(ctx.personaReply)}`,
+    );
+  }
+
+  return [
+    transcript.length > 0
+      ? ["[THE CONVERSATION BEFORE IT — oldest first, context only]", ...transcript].join("\n")
+      : "[THE CONVERSATION BEFORE IT]\n(nothing: the learner's message below opened the conversation)",
+    exchange.join("\n"),
+    "Now write the JSON object for this exchange, exactly as OUTPUT FORMAT describes — nothing else.",
+  ].join("\n\n");
 }

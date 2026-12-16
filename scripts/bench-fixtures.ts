@@ -71,6 +71,11 @@ export interface Fixture {
   samReply: string;
   /** The mistakes a good teacher must catch in `learnerMessage`. */
   expected: ExpectedError[];
+  /**
+   * Fragments no suggestion may contain: each one means an option was
+   * written as Sam's next line, or asked Sam about the learner's own life.
+   */
+  offTrack?: string[];
 }
 
 export const FIXTURES: Fixture[] = [
@@ -254,6 +259,36 @@ export const FIXTURES: Fixture[] = [
     expected: [
       { label: "question word order (Is this seat free?)", anyOf: ["This seat is free", "seat is free"] },
     ],
+  },
+  {
+    // The newest message is about SAM. Read as a chat it takes part in, a
+    // model answers it as Sam ("You're right, I don't have one yet") and asks
+    // him about the air fryer, which is the learner's. Taken from a real turn.
+    id: "b1-whose-air-fryer",
+    level: "B1",
+    name: "Juliana",
+    memories: [{ key: "job", fact: "Works as a nurse", category: "work" }],
+    daypart: "evening",
+    weekday: "Thursday",
+    history: [
+      {
+        role: "assistant",
+        content: "Honestly, my kitchen is so small that I mostly eat pasta. What do you usually make for dinner?",
+      },
+      { role: "user", content: "I make salmon or chicken, normally. I cook everything on the air fryer, is very practical." },
+      {
+        role: "assistant",
+        content: "An air fryer? I don't have one. Pepper would probably try to sleep on it. What else do you make in it?",
+      },
+    ],
+    learnerMessage: "I can't believe you don't have a air fryer. Everybody have one here in Brazil.",
+    samReply:
+      "Ha, I know, I'm behind. My oven is older than me, and my landlord still hasn't fixed the shower, so the kitchen can wait. What do you like most about yours?",
+    expected: [
+      { label: "article before a vowel sound (an air fryer)", anyOf: ["a air fryer", "a air"] },
+      { label: "third person -s (everybody has)", anyOf: ["Everybody have"] },
+    ],
+    offTrack: ["don't have one", "don't have an air fryer", "your air fryer", "in yours"],
   },
 ];
 

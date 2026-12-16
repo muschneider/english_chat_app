@@ -408,6 +408,11 @@ function panelsChecks(p: Panels, fx: Fixture) {
     correctedOk: mistakes.length > 0 ? !!p.feedback?.corrected?.trim() : !p.feedback?.corrected,
     suggestionsOk:
       !!s && !!s.answer.trim() && !!s.another.trim() && s.question.trim().endsWith("?"),
+    offTrack: s
+      ? (fx.offTrack ?? []).filter((f) =>
+          [s.answer, s.another, s.question].some((option) => norm(option).includes(norm(f))),
+        )
+      : [],
     memoryUpdates: p.memoryUpdates.length,
   };
 }
@@ -536,7 +541,7 @@ function panelsPrompt(fx: Fixture, a: Panels, b: Panels): string {
     "1. Corrections of the newest message: EVERY real error caught — grammar, word choice, unnatural expressions, spelling — and nothing invented (calling correct English a mistake is the worst failure). Corrected forms actually correct.",
     `2. The corrected version: the whole message, natural everyday English that keeps the learner's meaning, using only vocabulary and grammar at or below ${fx.level}.`,
     `3. Explanations: accurate, simple, using only grammar ideas a ${fx.level} learner knows, written in ${native ? "Brazilian Portuguese (English examples stay in English)" : "plain English"}.`,
-    `4. Suggestions: Option A answers Sam's reply, Option B answers it differently with an opinion or an experience, Option C asks him something back. Short, natural, specific to this conversation, and at or below ${fx.level}.`,
+    `4. Suggestions: the learner's own words to Sam — never Sam's next line — and consistent with what each of them has said. Option A answers Sam's reply (its question, if it asks one), Option B answers it in a genuinely different way, Option C asks Sam about something else he said in it. Short, natural, specific to this conversation, and at or below ${fx.level}.`,
     "",
     `OUTPUT A:\n${JSON.stringify(panelsView(a), null, 1)}`,
     "",
@@ -689,6 +694,7 @@ function report(labels: string[]) {
           `lang ${rate(checks.map((c) => c.languageOk))}`,
           `corrected ${rate(checks.map((c) => c.correctedOk))}`,
           `suggestions ${rate(checks.map((c) => c.suggestionsOk))}`,
+          `off-track ${checks.filter((c) => c.offTrack.length).length}`,
           `cost/call ${usd(avg(panels.map((x) => x.calls.reduce((s, c) => s + (c.cost ?? 0), 0))))}`,
           `list ${usd(avg(panels.map((x) => listCost(r, x.calls))))}`,
           `in ${avg(panels.flatMap((x) => x.calls.map((c) => c.inputTokens ?? 0))).toFixed(0)}tok`,
@@ -697,8 +703,9 @@ function report(labels: string[]) {
         ].filter(Boolean).join(" | "),
       );
       for (const c of checks) {
-        if (c.missed.length || c.extras.length || c.falsePositives) {
-          console.log(`   ${c.id}: missed=[${c.missed.join("; ")}] extra=[${c.extras.join("; ")}]`);
+        if (c.missed.length || c.extras.length || c.falsePositives || c.offTrack.length) {
+          const offTrack = c.offTrack.length ? ` off-track=[${c.offTrack.join("; ")}]` : "";
+          console.log(`   ${c.id}: missed=[${c.missed.join("; ")}] extra=[${c.extras.join("; ")}]${offTrack}`);
         }
       }
     }

@@ -29,6 +29,7 @@ import {
 import {
   buildBriefPersonaSystem,
   buildChatSystem,
+  buildPanelsInput,
   buildPanelsSystem,
   buildPersonaSystem,
   type BriefPersonaRequest,
@@ -64,6 +65,7 @@ export interface PanelsArgs {
   profile: LearnerProfile;
   /** Durable facts about the learner, so suggestions are things they'd say. */
   memories: UserMemoryRow[];
+  /** The recent transcript, ending with the learner's new message — as the chat gets it. */
   history: ModelMessage[];
   context: TurnContext;
 }
@@ -414,21 +416,15 @@ export async function generateTeacherPanels(
   options: ModelCallOptions = {},
 ): Promise<Panels> {
   const { history, context, profile, memories } = args;
-  const system = buildPanelsSystem(profile, memories, context);
-
-  // The transcript is context only: what to correct and what to answer are
-  // both named in the system prompt.
-  const messages: ModelMessage[] =
-    history.length > 0
-      ? history
-      : [{ role: "user", content: context.learnerMessage ?? "" }];
 
   return generateStructured({
     task: "panels",
     route: options.route ?? MODEL_ROUTES.panels,
     schema: panelsSchema,
-    system,
-    messages,
+    system: buildPanelsSystem(profile, memories, context),
+    // The conversation as one transcript, not as chat turns: as turns, the
+    // model answers the learner's message itself (see `buildPanelsInput`).
+    messages: [{ role: "user", content: buildPanelsInput(history, context) }],
     abortSignal: options.abortSignal,
   });
 }

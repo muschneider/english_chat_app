@@ -83,23 +83,35 @@ export type Feedback = z.infer<typeof feedbackSchema>;
 /**
  * Three ideas for the learner's next message. Each one defaults to empty, so
  * one the model skipped costs that option, not the whole turn.
+ *
+ * `replyFocus` is never shown. It comes first so the model reads the reply
+ * again right before writing the options — by then it has just spent the whole
+ * correction on the learner's own message, and options written from there
+ * drift back to it. It stays in the stored turn: when an option misses, it
+ * shows what the model thought it was answering.
  */
 export const suggestionsSchema = z.object({
+  replyFocus: z
+    .string()
+    .default("")
+    .describe(
+      "Written FIRST, never shown: what the options respond to. The question the_reply_to_answer asks the learner, copied word for word — or, when it asks none, what it says, in a few words.",
+    ),
   answer: z
     .string()
     .default("")
-    .describe("Option A — a natural, direct answer to the other person's newest message."),
+    .describe("Option A — the learner's real answer to replyFocus, with a detail or a reason."),
   another: z
     .string()
     .default("")
     .describe(
-      "Option B — a different answer to it, sharing an opinion or a personal experience.",
+      "Option B — a genuinely different answer to replyFocus: the other choice, the other side, an opinion with a reason, or something that happened to them.",
     ),
   question: z
     .string()
     .default("")
     .describe(
-      "Option C — a natural question the learner could ask the other person, to keep the conversation going.",
+      "Option C — a question the learner asks the other person back, about something else they said in the_reply_to_answer.",
     ),
 });
 export type Suggestions = z.infer<typeof suggestionsSchema>;
@@ -118,7 +130,7 @@ export const panelsSchema = z.object({
     "The correction of the_message_to_correct. Always fill it.",
   ),
   suggestions: maybe(suggestionsSchema).describe(
-    "Three ways for the learner to answer the_reply_to_answer. Always fill it.",
+    "Three things the learner could say back to the_reply_to_answer — their words, never the other person's. Always fill it.",
   ),
   memoryUpdates: maybeList(memoryUpdateSchema).describe(
     "Durable personal facts about the LEARNER revealed in the_message_to_correct (spouse, children, job, employer, city, pets, goals, strong likes/dislikes…). Empty when nothing durable came up. Nothing about the other person.",
