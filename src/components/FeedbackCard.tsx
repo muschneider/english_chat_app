@@ -34,7 +34,7 @@ export function FeedbackCard({
 }) {
   if (feedback.mistakes.length === 0) {
     return (
-      <div className="ml-11 max-w-[85%] rounded-2xl border border-emerald-200/80 bg-emerald-50/50 p-4 dark:border-emerald-400/30 dark:bg-slate-800/70">
+      <div className="ml-11 max-w-[85%] rounded-2xl border border-emerald-200/80 bg-emerald-50/50 p-4 dark:border-zinc-700 dark:bg-zinc-800">
         <CardTitle className="text-emerald-700 dark:text-emerald-300" icon="✓">
           {spoken ? "What you said is correct" : "Your sentence is correct"}
         </CardTitle>
@@ -42,7 +42,7 @@ export function FeedbackCard({
           {sentence}
         </p>
         {feedback.naturalAlternative && (
-          <div className="mt-3 border-t border-emerald-200/60 pt-3 dark:border-emerald-400/20">
+          <div className="mt-3 border-t border-emerald-200/60 pt-3 dark:border-zinc-700">
             <Label>More natural</Label>
             <p className="text-sm font-medium text-emerald-800 dark:text-emerald-200">
               {feedback.naturalAlternative}
@@ -59,7 +59,7 @@ export function FeedbackCard({
   const alreadyTranslated = explainsInNativeLanguage(level);
 
   return (
-    <div className="ml-11 max-w-[85%] space-y-3 rounded-2xl border border-amber-200/80 bg-amber-50/40 p-4 dark:border-amber-400/30 dark:bg-slate-800/70">
+    <div className="ml-11 max-w-[85%] space-y-3 rounded-2xl border border-amber-200/80 bg-amber-50/40 p-4 dark:border-zinc-700 dark:bg-zinc-800">
       <CardTitle className="text-amber-700 dark:text-amber-300" icon="✎">
         Correction
       </CardTitle>
@@ -80,7 +80,7 @@ export function FeedbackCard({
 
       <div>
         <Label>Explanation</Label>
-        <ul className="divide-y divide-amber-200/50 dark:divide-amber-400/15">
+        <ul className="divide-y divide-amber-200/50 dark:divide-zinc-700">
           {feedback.mistakes.map((m, i) => (
             <li key={i} className="py-2.5 first:pt-1 last:pb-0">
               <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">

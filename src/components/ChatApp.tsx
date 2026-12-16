@@ -530,11 +530,15 @@ export function ChatApp({
         </div>
       </header>
 
-      {/* Chat area */}
+      {/*
+       * Chat area. It fades out just above the text box instead of being cut
+       * off — over as much as its bottom padding, so the newest message, once
+       * scrolled to, is never faded.
+       */}
       <div
         ref={scrollerRef}
         onScroll={onScroll}
-        className="scroll-slim flex-1 overflow-y-auto px-3 py-5 sm:px-5"
+        className="scroll-slim flex-1 overflow-y-auto px-3 py-5 mask-b-from-[calc(100%-1.25rem)] sm:px-5"
       >
         <div className="mx-auto flex max-w-3xl flex-col gap-4">
           {loading ? (

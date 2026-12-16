@@ -28,7 +28,9 @@
  * The dark theme is midnight blue. Components draw their surfaces, borders and
  * text with `slate`; here that scale is redrawn in midnight tones at the same
  * lightness steps, so every `dark:*-slate-*` class follows. slate-800 — the
- * message bubbles, the text box — is midnight blue itself.
+ * message bubbles — is midnight blue itself. What should read as gray (the
+ * correction and suggestion cards, the text box) uses `zinc`, which is left
+ * as it is.
  */
 .dark {
   color-scheme: dark;

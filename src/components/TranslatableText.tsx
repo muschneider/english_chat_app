@@ -65,9 +65,9 @@ export function TranslatableText({
 
   const toneClasses: Record<NonNullable<typeof tone>, string> = {
     neutral:
-      "border-slate-200 bg-slate-50 text-slate-700 dark:border-slate-700 dark:bg-slate-800/60 dark:text-slate-200",
+      "border-slate-200 bg-slate-50 text-slate-700 dark:border-white/10 dark:bg-white/5 dark:text-slate-200",
     amber:
-      "border-amber-200 bg-amber-50 text-amber-900 dark:border-amber-400/30 dark:bg-slate-800/70 dark:text-amber-100",
+      "border-amber-200 bg-amber-50 text-amber-900 dark:border-zinc-700 dark:bg-zinc-900/60 dark:text-amber-100",
     emerald:
       "border-emerald-200 bg-emerald-50 text-emerald-900 dark:border-emerald-400/30 dark:bg-slate-800/70 dark:text-emerald-100",
     sky:
@@ -88,7 +88,7 @@ export function TranslatableText({
               : `Traduzir para ${lang.label}`
           }
           title={open ? "Ocultar tradução" : `Traduzir para ${lang.label}`}
-          className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white/70 px-2 py-0.5 text-[11px] font-semibold text-slate-500 transition hover:border-brand-300 hover:text-brand-600 dark:border-slate-700 dark:bg-slate-800/60 dark:text-slate-400 dark:hover:border-brand-500 dark:hover:text-brand-300"
+          className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white/70 px-2 py-0.5 text-[11px] font-semibold text-slate-500 transition hover:border-brand-300 hover:text-brand-600 dark:border-white/10 dark:bg-white/5 dark:text-slate-400 dark:hover:border-brand-500 dark:hover:text-brand-300"
         >
           <span aria-hidden>🌐</span>
           {label ? `${lang.flag} ${label}` : `${lang.flag} ${lang.code}`}

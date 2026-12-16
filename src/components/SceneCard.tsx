@@ -16,7 +16,7 @@ export function SceneCard({
   waitingForFirstMessage: boolean;
 }) {
   return (
-    <div className="animate-bubble-in mx-auto w-full max-w-xl rounded-2xl border border-slate-200 bg-white/80 px-5 py-4 shadow-sm backdrop-blur dark:border-slate-700 dark:bg-slate-800/60">
+    <div className="animate-bubble-in mx-auto w-full max-w-xl rounded-2xl border border-slate-200 bg-white/80 px-5 py-4 shadow-sm backdrop-blur dark:border-blue-400/20 dark:bg-blue-950/60">
       <p className="flex items-center justify-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
         <span aria-hidden className="text-sm">
           {scene.place.emoji}
