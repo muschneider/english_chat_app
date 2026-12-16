@@ -1,4 +1,6 @@
-import type { ReactNode } from "react";
+"use client";
+
+import { useState, type ReactNode } from "react";
 import type { Feedback, Mistake } from "@/lib/ai/schema";
 import { explainsInNativeLanguage, type CEFRLevel } from "@/lib/levels";
 import { TranslatableText } from "./TranslatableText";
@@ -11,6 +13,9 @@ import { TranslatableText } from "./TranslatableText";
  *
  * Every mistake is listed, not just the "important" ones: the learner asked
  * never to have one skipped, even when the message was understandable.
+ *
+ * Starts minimized, down to its title. When there's something to fix, the
+ * title carries an alert icon.
  */
 export function FeedbackCard({
   feedback,
@@ -34,22 +39,27 @@ export function FeedbackCard({
 }) {
   if (feedback.mistakes.length === 0) {
     return (
-      <div className="ml-11 max-w-[85%] rounded-2xl border border-emerald-200/80 bg-emerald-50/50 p-4 dark:border-zinc-700 dark:bg-zinc-800">
-        <CardTitle className="text-emerald-700 dark:text-emerald-300" icon="✓">
-          {spoken ? "What you said is correct" : "Your sentence is correct"}
-        </CardTitle>
+      <Card
+        tone="emerald"
+        icon={
+          <span aria-hidden className="grid h-5 w-5 place-items-center rounded-full bg-current/10 text-[11px]">
+            ✓
+          </span>
+        }
+        title={spoken ? "What you said is correct" : "Your sentence is correct"}
+      >
         <p className="whitespace-pre-wrap break-words text-sm italic text-slate-700 dark:text-slate-200">
           {sentence}
         </p>
         {feedback.naturalAlternative && (
-          <div className="mt-3 border-t border-emerald-200/60 pt-3 dark:border-zinc-700">
+          <div className="border-t border-emerald-200/60 pt-3 dark:border-zinc-700">
             <Label>More natural</Label>
             <p className="text-sm font-medium text-emerald-800 dark:text-emerald-200">
               {feedback.naturalAlternative}
             </p>
           </div>
         )}
-      </div>
+      </Card>
     );
   }
 
@@ -59,11 +69,7 @@ export function FeedbackCard({
   const alreadyTranslated = explainsInNativeLanguage(level);
 
   return (
-    <div className="ml-11 max-w-[85%] space-y-3 rounded-2xl border border-amber-200/80 bg-amber-50/40 p-4 dark:border-zinc-700 dark:bg-zinc-800">
-      <CardTitle className="text-amber-700 dark:text-amber-300" icon="✎">
-        Correction
-      </CardTitle>
-
+    <Card tone="amber" icon={<AlertIcon />} title="Correction">
       <div>
         <Label>{spoken ? "What you said" : "Your sentence"}</Label>
         <p className="whitespace-pre-wrap break-words text-sm italic text-slate-600 dark:text-slate-300">
@@ -109,28 +115,91 @@ export function FeedbackCard({
           ))}
         </ul>
       </div>
+    </Card>
+  );
+}
+
+const TONES = {
+  emerald: {
+    card: "border-emerald-200/80 bg-emerald-50/50",
+    header: "hover:bg-emerald-100/50",
+    title: "text-emerald-700 dark:text-emerald-300",
+    body: "border-emerald-200/60",
+  },
+  amber: {
+    card: "border-amber-200/80 bg-amber-50/40",
+    header: "hover:bg-amber-100/50",
+    title: "text-amber-700 dark:text-amber-300",
+    body: "border-amber-200/60",
+  },
+} as const;
+
+/** The card itself: only its title until the learner opens it. */
+function Card({
+  tone,
+  icon,
+  title,
+  children,
+}: {
+  tone: keyof typeof TONES;
+  icon: ReactNode;
+  title: string;
+  children: ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  const classes = TONES[tone];
+
+  return (
+    <div
+      className={`ml-11 max-w-[85%] overflow-hidden rounded-2xl border dark:border-zinc-700 dark:bg-zinc-800 ${classes.card}`}
+    >
+      <button
+        type="button"
+        onClick={() => setOpen(!open)}
+        aria-expanded={open}
+        className={`flex w-full items-center justify-between gap-2 px-4 py-2.5 text-left transition dark:hover:bg-zinc-700/40 ${classes.header}`}
+      >
+        <span className={`flex items-center gap-2 text-xs font-semibold uppercase tracking-wider ${classes.title}`}>
+          {icon}
+          {title}
+        </span>
+        <svg
+          className={`h-4 w-4 shrink-0 opacity-70 transition-transform ${classes.title} ${open ? "rotate-180" : ""}`}
+          viewBox="0 0 20 20"
+          fill="currentColor"
+          aria-hidden
+        >
+          <path
+            fillRule="evenodd"
+            d="M5.23 7.21a.75.75 0 011.06.02L10 11.17l3.71-3.94a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z"
+            clipRule="evenodd"
+          />
+        </svg>
+      </button>
+
+      {open && (
+        <div className={`space-y-3 border-t px-4 pb-4 pt-3.5 dark:border-zinc-700 ${classes.body}`}>
+          {children}
+        </div>
+      )}
     </div>
   );
 }
 
-function CardTitle({
-  icon,
-  className,
-  children,
-}: {
-  icon: string;
-  className: string;
-  children: ReactNode;
-}) {
+function AlertIcon() {
   return (
-    <p
-      className={`mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-wider ${className}`}
+    <svg
+      className="h-5 w-5 shrink-0 text-amber-500 dark:text-amber-400"
+      viewBox="0 0 20 20"
+      fill="currentColor"
+      aria-hidden
     >
-      <span aria-hidden className="grid h-5 w-5 place-items-center rounded-full bg-current/10 text-[11px]">
-        {icon}
-      </span>
-      {children}
-    </p>
+      <path
+        fillRule="evenodd"
+        d="M8.485 2.495c.673-1.167 2.357-1.167 3.03 0l6.28 10.875c.673 1.167-.17 2.625-1.516 2.625H3.72c-1.347 0-2.189-1.458-1.515-2.625L8.485 2.495zM10 5a.75.75 0 01.75.75v3.5a.75.75 0 01-1.5 0v-3.5A.75.75 0 0110 5zm0 9a1 1 0 100-2 1 1 0 000 2z"
+        clipRule="evenodd"
+      />
+    </svg>
   );
 }
 
