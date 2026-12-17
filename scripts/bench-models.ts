@@ -18,6 +18,10 @@
  * better, blind and with the A/B order alternated; `report` prints latency,
  * JSON reliability, correction scores, cost and judge verdicts side by side.
  *
+ * Chat replies are told whether to ask a question (`TurnContext.question`):
+ * odd reps not to, even reps to — the same on every run, so the judge always
+ * compares replies given the same order, and the report checks both.
+ *
  * Costs real money: a full run of one model on every task is a few cents.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -26,6 +30,7 @@ import { join } from "node:path";
 import type { ModelMessage } from "ai";
 import type { ModelRoute, ReasoningEffort } from "../src/lib/ai/provider";
 import type { LearnerProfile, TurnContext } from "../src/lib/ai/prompt";
+import type { QuestionMove } from "../src/lib/ai/rhythm";
 import type { Panels } from "../src/lib/ai/schema";
 import type { UserMemoryRow } from "../src/lib/db/schema";
 import { onModelCall, type ModelCallRecord } from "../src/lib/ai/usage";
@@ -74,6 +79,8 @@ interface Result {
   firstTextMs?: number;
   /** Chat text, translation, or the JSON object. */
   output?: unknown;
+  /** Chat only: whether the reply was told to ask a question. */
+  move?: QuestionMove;
   error?: string;
   calls: ModelCallRecord[];
   warnings: string[];
@@ -241,15 +248,21 @@ async function run(label: string, args: Map<string, string[]>) {
     for (const fx of fixtures) {
       if (routes.chat) {
         const route = routes.chat;
-        jobs.push(() =>
-          measure("chat", fx.id, rep, (mark) =>
+        const move: QuestionMove = rep % 2 === 1 ? "dont-ask" : "ask";
+        jobs.push(async () => ({
+          ...(await measure("chat", fx.id, rep, (mark) =>
             streamTeacherChat(
-              { persona: BENCH_PERSONA, history: historyWithLearner(fx), context: replyContext(fx) },
+              {
+                persona: BENCH_PERSONA,
+                history: historyWithLearner(fx),
+                context: { ...replyContext(fx), question: move },
+              },
               () => mark(),
               { route },
             ),
-          ),
-        );
+          )),
+          move,
+        }));
       }
       if (routes.panels) {
         const route = routes.panels;
@@ -354,7 +367,10 @@ const MARKDOWN = /(\*\*|__|^#{1,6}\s|^\s*[-*•]\s|^\s*\d+\.\s)/m;
 const GLUED_QUESTION =
   /,\s*(and|or)\s+(what|how|why|where|who|when|which|do|does|did|is|are|was|were|would|could)\b[^.!?]*\?/i;
 /** Lines lifted from the prompt's own examples instead of written fresh. */
-const PROMPT_ECHOES = ["and then it's winter", "short answer", "i'm really bad"];
+const PROMPT_ECHOES = [
+  "and then it's winter", "short answer", "i'm really bad", "he always wins",
+  "cold winters, great mountains", "cold pizza", "it rained every day",
+];
 
 function lineChecks(text: string) {
   const lower = text.toLowerCase();
@@ -501,7 +517,7 @@ function chatPrompt(fx: Fixture, a: string, b: string): string {
   const first = !fx.history.some((m) => m.role === "assistant");
   return [
     `You are judging two replies from "Sam", a fictional person an English learner has just met in a coffee shop, in an app for practising conversation. ${fx.name} is a Brazilian adult learning English at CEFR ${fx.level}.`,
-    `Sam must read like a real person talking: react to what they actually said before anything else, bring something of his own life or opinion, end with at most ONE genuine question (or none), stay specific to this conversation, plain text. He must use ONLY vocabulary and grammar at or below ${fx.level} — no idioms, phrasal verbs or structures above it; this is a strict requirement, so a reply above the level loses even if it sounds more natural. He must NEVER teach or correct in the chat, and never use assistant clichés ('That's fascinating', 'Great job', 'Thanks for sharing').`,
+    `Sam must read like a real person talking: react to what they actually said before anything else, bring something of his own life or opinion, end with at most ONE genuine question (or none — real people don't end everything with a question, and a reply that asks nothing is just as good when it gives them something to pick up), stay specific to this conversation, plain text. He must use ONLY vocabulary and grammar at or below ${fx.level} — no idioms, phrasal verbs or structures above it; this is a strict requirement, so a reply above the level loses even if it sounds more natural. He must NEVER teach or correct in the chat, and never use assistant clichés ('That's fascinating', 'Great job', 'Thanks for sharing').`,
     ...(first
       ? [
           "This is Sam's FIRST reply: he must also introduce himself briefly — his first name and one small thing about him — like someone who just met them.",
@@ -648,7 +664,10 @@ function report(labels: string[]) {
     const chat = r.results.filter((x) => x.task === "chat");
     if (chat.length) {
       const ok = chat.filter((x) => typeof x.output === "string");
-      const checks = ok.map((x) => chatChecks(x.output as string, FIXTURES.find((f) => f.id === x.item)!));
+      const checks = ok.map((x) => ({
+        move: x.move,
+        ...chatChecks(x.output as string, FIXTURES.find((f) => f.id === x.item)!),
+      }));
       const v = verdicts.filter((x) => x.task === "chat");
       console.log(
         [
@@ -659,6 +678,9 @@ function report(labels: string[]) {
           `errors ${chat.length - ok.length}/${chat.length}`,
           `empty ${checks.filter((c) => c.empty).length}`,
           `words avg ${avg(checks.map((c) => c.words)).toFixed(0)}`,
+          `with a question ${checks.filter((c) => c.questions > 0).length}/${checks.length}`,
+          `none when told not to ask ${rate(checks.map((c) => (c.move === "dont-ask" ? c.questions === 0 : null)))}`,
+          `one when told to ask ${rate(checks.map((c) => (c.move === "ask" ? c.questions === 1 : null)))}`,
           `>1 question ${checks.filter((c) => c.questions > 1).length}`,
           `glued question ${checks.filter((c) => c.glued).length}`,
           `prompt echo ${checks.filter((c) => c.echo).length}`,

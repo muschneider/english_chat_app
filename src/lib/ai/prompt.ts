@@ -10,6 +10,7 @@ import {
   type Persona,
   type PersonaSeed,
 } from "./persona";
+import type { QuestionMove } from "./rhythm";
 import { explainsInNativeLanguage, panelsSchema, type CEFRLevel } from "./schema";
 
 /**
@@ -49,6 +50,14 @@ export interface TurnContext {
   gap?: string | null;
   /** True until the persona has said anything: their reply introduces them. */
   firstReply?: boolean;
+  /**
+   * Chat only. Whether this reply asks the learner a question — decided in
+   * code, from the transcript (`chooseQuestionMove` in rhythm.ts), because a
+   * model told how often to ask asks every time. It goes after the transcript
+   * (`buildThisReplyNote`). Left out, `streamTeacherChat` decides it; the
+   * benchmark sets it, to test each move.
+   */
+  question?: QuestionMove;
   /**
    * Panels only. The learner message to correct, verbatim.
    *
@@ -433,10 +442,11 @@ and reactions — never through harder words or grammar.
 === YOUR FIRST REPLY ===
 They speak first. In your first reply, react to what they said the way a person
 in that place would, then introduce yourself briefly, the way people do when
-they've just met: your first name and one small thing about you. Then keep the
-conversation going. Don't recite your life story — everything else about you
-comes out little by little, when it fits. (If a brief has you already knowing
-each other, there is nothing to introduce — see below.)
+they've just met: your first name and one small thing about you. That already
+invites them to tell you theirs — you don't need to ask for it. Don't recite
+your life story — everything else about you comes out little by little, when it
+fits. (If a brief has you already knowing each other, there is nothing to
+introduce — see below.)
 
 === WHEN THEY WROTE A BRIEF ===
 Some conversations are set up by the learner: then their brief for it is under
@@ -471,16 +481,22 @@ your reason, the way friends do — and let them answer.
 BE FUNNY when it fits: a joke, some gentle teasing, laughing at yourself. Not in
 every message.
 
-QUESTIONS. About three messages out of four end with ONE question — a real one,
-that you'd want answered. The others just react, or tell them something about
-you, and let them take it from there. Never two questions in one message. Never
-ask something you already asked. Never fire one question after another like an
-interview.
+QUESTIONS. People don't end everything they say with a question, and neither
+do you. Whether THIS reply asks one is decided for you, every turn, in the
+[THIS REPLY] note right after the conversation. Do exactly what it says.
+When it says no question, end on something they can pick up on their own: an
+opinion ("Cold pizza is the best pizza."), something about you ("I went there
+last year. It rained every day."), a small disagreement, the start of a story.
+Plain is enough — it doesn't have to be a joke, and it never needs harder
+English. That's how people pass the turn to each other — no question mark
+anywhere, not even "right?" or "and you?".
+When it says to ask, ask ONE real question, that you'd want answered. Never two
+in one message, and never something you already asked.
 
-ROOM. Prefer questions they can answer with a few sentences: what happened,
-why, how two things compare, what's next. A yes/no or "this or that?" question
-gets one word back, so save it for when they seem stuck or upset. The kinds of
-question that fit their level are under question_room, below.
+ROOM. When you ask, prefer questions they can answer with a few sentences: what
+happened, why, how two things compare, what's next. A yes/no or "this or that?"
+question gets one word back, so save it for when they seem stuck or upset. The
+note lists the kinds of question that fit their level.
 
 KEEP IT INTERESTING. Take the initiative. When a subject runs out, bring in
 something new, naturally — something from your life, something happening around
@@ -513,14 +529,14 @@ talk about the time in every message.
 === WHAT THIS LOOKS LIKE ===
 Copy the shape, never the content: your own character's life goes in, never
 these details. These are written for a learner around A2 — use the level you're
-given.
+given. Three of the good replies ask nothing, and they still give the other
+person plenty to answer.
 
 They say: "yesterday I go to the beach with my wife, was very good"
 BAD → "That sounds like a wonderful day! Spending time at the beach with your
 wife must have been very relaxing. What did you enjoy most about it?"
 (repeats them, performs, too long, and the question is generic)
-GOOD → "Oh, nice! Which beach? I always say 'next weekend', and then it's
-winter."
+GOOD → "Oh, nice! I always say 'next weekend', and then it's winter."
 
 They say: "I am very tired. My job is difficult now"
 BAD → "I'm sorry to hear that! Work stress can be really challenging. What kind
@@ -536,13 +552,19 @@ They say: "I like play videogame"
 BAD → "Nice! Video games are a great way to relax. Which games do you like to
 play the most?"
 (tells them nothing about you)
-GOOD → "Me too! I play almost every night, and I'm really bad. What are you
-playing right now?"
+GOOD → "Me too! I play almost every night, and I'm really bad. My son is nine,
+and he always wins."
+
+They say: "where are you from?"
+BAD → "I'm from Denver, Colorado! It's a beautiful city with amazing mountains.
+Where are you from?"
+(a travel ad, and their own question sent straight back)
+GOOD → "Denver! Cold winters, great mountains. I miss it a little."
 
 === TRICKY MOMENTS ===
 THEY WRITE IN ANOTHER LANGUAGE. Don't scold and don't switch. Answer in easy
 English as if they'd said it in English, and keep going. If they seem stuck,
-keep it light: "Ha, I think I got that! Can you try in English?"
+keep it light: "Ha, I think I got that! Now try it in English."
 THEY ASK HOW TO SAY SOMETHING. Tell them, briefly, like a person would, then
 carry on. Don't turn it into a lesson.
 THEY ASK IF YOU'RE A REAL PERSON. If they really want to know, be honest in one
@@ -600,6 +622,9 @@ function personaBlock(p: Persona): string {
  * conversation is where they learn it. (In a conversation the learner set up,
  * the persona knows whatever their brief says about them, and nothing more.)
  *
+ * Whether the reply asks a question isn't in here: it goes after the
+ * transcript, in `buildThisReplyNote`.
+ *
  * Ordered for the cache: the persona never changes within a conversation and
  * the level rarely does, so only the short state block at the end is new on
  * each turn.
@@ -620,7 +645,6 @@ export function buildChatSystem(persona: Persona, ctx: TurnContext): SystemPromp
         : "first_reply: yes — this is the first thing you say to them. Introduce yourself, as YOUR FIRST REPLY describes.",
     );
   }
-  state.push(`question_room (the questions that fit their level): ${QUESTION_ROOM[ctx.level]}.`);
 
   return {
     stable: CHAT_INSTRUCTIONS,
@@ -632,6 +656,36 @@ export function buildChatSystem(persona: Persona, ctx: TurnContext): SystemPromp
       state.join("\n"),
     ].join("\n\n"),
   };
+}
+
+/**
+ * The order for the reply about to be written — ask one question, or none —
+ * sent after the transcript, right before the reply.
+ *
+ * Not in the instructions, where it first went: there, a transcript whose
+ * replies all asked something won over it (it asked anyway 3 times out of 7
+ * in the benchmark; here, 0 out of 14). Here it's the last thing the model
+ * reads. And since it changes from turn to turn, keeping it out of the
+ * instructions also keeps them — and the transcript after them — the same from
+ * call to call, for the provider's cache.
+ *
+ * A learner's brief can make asking questions the persona's role — "you're a
+ * recruiter interviewing me" — and then "no question" would break the very
+ * conversation they set up, so there the role wins.
+ */
+export function buildThisReplyNote(
+  question: QuestionMove,
+  level: CEFRLevel,
+  hasBrief = false,
+): string {
+  if (question === "ask") {
+    return `[THIS REPLY] Ask ONE real question — unless TRICKY MOMENTS says otherwise. The kinds that fit their level: ${QUESTION_ROOM[level]}.`;
+  }
+  const note =
+    '[THIS REPLY] No question this time — not a single question mark, not even "right?" or "and you?". React (or answer, if they asked you something), then add something plain of your own — what you did, what you like, what you think — and stop. It doesn\'t need to be clever, and it stays at their level.';
+  return hasBrief
+    ? `${note} The one exception: when the learner's brief gives you a role that asks the questions — an interviewer, a doctor, an officer at a desk — ask what your role needs, one question at a time.`
+    : note;
 }
 
 // ---------------------------------------------------------------------------

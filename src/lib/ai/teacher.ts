@@ -18,6 +18,7 @@ import {
   type ModelTask,
 } from "./provider";
 import { reportModelCall } from "./usage";
+import { chooseQuestionMove } from "./rhythm";
 import { panelsSchema, type Panels } from "./schema";
 import {
   briefPersonaDetailsSchema,
@@ -32,6 +33,7 @@ import {
   buildPanelsInput,
   buildPanelsSystem,
   buildPersonaSystem,
+  buildThisReplyNote,
   type BriefPersonaRequest,
   type LearnerProfile,
   type PersonaRequest,
@@ -357,14 +359,19 @@ export async function streamTeacherChat(
   const { persona, history, context } = args;
   const route = options.route ?? MODEL_ROUTES.chat;
   const system = buildChatSystem(persona, context);
+  // Whether this reply asks anything is decided here, not left to the model,
+  // which would ask every time (rhythm.ts).
+  const question = context.question ?? chooseQuestionMove(history);
 
   // The learner always speaks first, so there is always a message to answer.
   // The AI SDK requires at least one, and a seed that reads like a stage
   // direction keeps the model in the scene if one is ever missing.
-  const messages: ModelMessage[] =
-    history.length > 0
+  const messages: ModelMessage[] = [
+    ...(history.length > 0
       ? history
-      : [{ role: "user", content: "[They look at you and smile, but don't say anything yet.]" }];
+      : [{ role: "user" as const, content: "[They look at you and smile, but don't say anything yet.]" }]),
+    { role: "system", content: buildThisReplyNote(question, context.level, !!persona.brief) },
+  ];
 
   const startedAt = Date.now();
   let firstTextAt: number | undefined;
@@ -374,6 +381,8 @@ export async function streamTeacherChat(
     ...routeCall(route),
     instructions: cachedInstructions(system.stable, system.volatile),
     messages,
+    // For the THIS REPLY note at the end of `messages`.
+    allowSystemInMessages: true,
     // A reply is short by design (1–5 sentences). Plenty of headroom, thinking
     // included; the model stops as soon as the line is naturally done.
     maxOutputTokens: 2048,

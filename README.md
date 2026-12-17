@@ -128,8 +128,27 @@ Mais o que vem junto:
   têm poucas palavras, e nunca o mesmo formato duas vezes seguidas.
 - **Reciprocidade** — a pessoa conta coisas da vida dela, mostra emoções, tem
   opiniões, **discorda de vez em quando** (com educação) e faz piada quando
-  cabe. Só ~3 em 4 mensagens terminam com pergunta, e nunca duas perguntas na
-  mesma mensagem. Sem isso vira entrevista.
+  cabe. Sem isso vira entrevista.
+- **Pergunta só de vez em quando** — gente de verdade não termina toda fala com
+  uma pergunta: reage, conta algo, dá uma opinião e deixa o outro continuar.
+  Pedir isso ao modelo ("~3 em 4") não funcionava: cada resposta é escrita do
+  zero, sem saber quantas já perguntaram, e ele perguntava sempre. Então quem
+  decide é o código, a cada turno (`chooseQuestionMove` em `lib/ai/rhythm.ts`),
+  lendo a própria conversa, e o modelo recebe uma ordem simples, "pergunte" ou
+  "não pergunte", numa nota **depois** do histórico (`buildThisReplyNote`) — no
+  system prompt, um histórico cheio de perguntas falava mais alto que ela. O
+  prompt traz exemplos de como passar a vez sem perguntar.
+  Dá **~1 pergunta a cada 3 respostas**, e nunca duas na mesma mensagem. Se
+  você perguntou algo, ela responde e não devolve pergunta; se você travou
+  ("yes", "ok", "I don't know"), ela pergunta; fora isso, depois de uma
+  pergunta vem ao menos uma fala sem, e depois de 3 sem, ela pergunta de novo,
+  para a conversa não morrer. Quando ela não pergunta, a Opção C das sugestões
+  ("Ask something back") é a sua deixa para puxar assunto. A exceção são os
+  contextos em que perguntar **é o papel** da pessoa (uma recrutadora te
+  entrevistando, um médico, um atendente no balcão): ali o papel vence a regra.
+  Medido com `npm run bench:models` (gpt-6-luna, 28 respostas): antes, 28/28
+  tinham pergunta; depois, 14/14 obedeceram "não pergunte", 14/14 fizeram uma
+  só quando mandadas, e o juiz preferiu as novas por 15 × 8 (5 empates).
 - **Iniciativa** — quando um assunto acaba, ela puxa outro: algo da vida dela,
   algo acontecendo na cena, algo que você disse antes.
 - **Consciência de tempo** — ela recebe o dia da semana, a parte do dia e **há
@@ -444,6 +463,11 @@ Por isso a ficha da pessoa fica na parte volátil: muda a cada conversa, e na
 estável invalidaria o cache de todo mundo. Dentro de uma conversa ela não muda,
 e vem antes do que muda a cada turno.
 
+A ordem de perguntar ou não (`buildThisReplyNote`) muda quase todo turno, então
+vai depois do histórico, não no system prompt: assim as instruções, a ficha e o
+histórico chegam iguais de uma chamada para a outra, e o histórico também é lido
+do cache.
+
 Antes, a mensagem do aluno ficava no primeiro quarto do prompt dos painéis, e
 os ~4,5k tokens de instruções atrás dela eram regravados no cache a cada turno
 (nos modelos OpenAI novos, a 1,25× o preço) sem nunca serem lidos.
@@ -676,6 +700,7 @@ src/
       persona-seeds.ts       # as listas do sorteio: lugares, cidades, profissões…
       prompt.ts              # prompts da ficha (Random e brief), do chat e da
                              # correção (estável + volátil)
+      rhythm.ts              # se a próxima fala da pessoa pergunta ou não
       teacher.ts             # as chamadas: ficha, resposta em stream, correção
       chat-stream.ts         # leitura do stream NDJSON no cliente
       translate.ts           # chamada do tradutor
@@ -744,6 +769,12 @@ scripts/
   `partial`… → `reviewing` → `done`; ver `lib/ai/chat-stream.ts`), escreve a
   correção e as sugestões, e grava o turno (`messages.payload`, tipo
   `PersonaTurn`).
+- **Pergunta ou não** → `chooseQuestionMove` (`lib/ai/rhythm.ts`) lê a
+  conversa e decide, a cada turno, se a resposta pergunta algo (ou usa
+  `TurnContext.question`, quando vem pronto, como no benchmark);
+  `streamTeacherChat` manda a ordem como uma mensagem de sistema **depois** do
+  histórico (`buildThisReplyNote`, em `prompt.ts`), com o `question_room` nos
+  turnos que perguntam.
 - **Correção** → `FeedbackCard.tsx`, campo `feedback` do schema (`mistakes`,
   `corrected`, `naturalAlternative`). A frase do aluno vem do próprio turno
   (`learnerMessage`), nunca reescrita pelo modelo. Se o modelo listar os erros
